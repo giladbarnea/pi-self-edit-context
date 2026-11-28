@@ -1,0 +1,19 @@
+{
+  "outline": "9 entries shown (~6.8k est.). Context: 5.2k tokens by Pi's usage meter. Sizes below are estimates at ~4 characters per token; use them to compare entries, not as real counts. Entries under 2.0k est. are collapsed into runs with their bounds; {\"minTokens\": 0} shows every entry; add {\"from\": id, \"to\": id} to show only the entries from one ID to another, such as a run's bounds.\nSmall entries (under 2.0k each): 4 entries, ~89, 1% of the context.\n- 3d8655ee user, 11-27 16:30, ~70 est.: Checkout p95 latency went from 380ms to 1.8s since Tuesday's deploy. Find out why.\n  | Constraints:\n  | - Don't touch the payments adapter; Dana owns it.\n  | - Any fix ships behind the checkout_v2 flag.\n  | - Quote the exact log lines that prove the root cause.\n  | Start with logs/checkout-api.log.\n- 15cb4b84 assistant, 11-27 16:30, ~30 est.\n  - 15cb4b84.t0 thinking, ~21 est.\n  - 15cb4b84.c0 call, ~9 est.: read({\"path\":\"logs/checkout-api.log\"})\n    - 5bfb40ea result, 11-27 16:30, ~3.9k est.: 2026-11-24T13:00:07Z INFO checkout.complete order=48100 items=3 p95_ms=370 build=e81b07d\n- … 3 entries ab1f33a0 → ce866afc, ~84 est.\n- d803449e system, 11-27 16:30, ~2.7k est., not editable\n- f15ba8b4 user, 11-27 16:30, ~24 est.: Good. Before you write the fix plan, tidy your context: keep my constraints, drop the raw log.\n- … 1 entry 0aff789a, ~5 est.",
+  "read": "Message 3d8655ee — characters 0–278 of 279\n\nCheckout p95 latency went from 380ms to 1.8s since Tuesday's deploy. Find out why.\nConstraints:\n- Don't touch the payments adapter; Dana owns it.\n- Any fix ships behind the checkout_v2 flag.\n- Quote the exact log lines that prove the root cause.\nStart with logs/checkout-api.log.",
+  "edit": "Dry run, nothing applied. Context now: 7.3k tokens by Pi's usage meter. 6 entries changed. Frees ~4.2k est. tokens (~7.2k → ~3.0k). Earliest change: 15cb4b84, entry 2 of 13; ~3.0k est. tokens from there on are reprocessed without the prompt cache once. Every tool call still has its result. Also folds 1 earlier outline and 1 earlier read after the earliest change (0aff789a.c0, 623405d6.c0), at no extra cache cost; each leaves a note on how to restore it. Per operation, each measured alone: fold 15cb4b84.c0 ~3.9k; dropThinking before f15ba8b4 ~21. To apply exactly this, call edit_context with {\"apply\": \"plan-1\"}.",
+  "editArgs": {
+    "operations": [
+      {
+        "fold": "15cb4b84.c0",
+        "note": "Read logs/checkout-api.log (180 lines): p95 380ms -> 1.8s at Tue 14:00, right after build 4f2a9c1; every slow order logs ledger.lookup item_loop=true."
+      },
+      {
+        "dropThinking": {
+          "before": "f15ba8b4"
+        }
+      }
+    ],
+    "dryRun": true
+  }
+}

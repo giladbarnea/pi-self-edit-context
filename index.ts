@@ -10,6 +10,7 @@ import {
 	SessionManager,
 	type SessionProjection,
 } from "@earendil-works/pi-coding-agent";
+import { editTable, outlineTable, readTable, statsRenderers } from "./render.ts";
 
 type ContextEdit = { type: "context_edit"; targetId: string; replacement: ContextEditEntry["replacement"] };
 /** A fold's bead: the entry holding its note, and the range it folds, first and last entry IDs. */
@@ -1021,9 +1022,9 @@ const editContextTool = defineTool({
 });
 
 export default function selfEditContext(pi: ExtensionAPI): void {
-	pi.registerTool(contextOutlineTool);
-	pi.registerTool(contextReadTool);
-	pi.registerTool(editContextTool);
+	pi.registerTool({ ...contextOutlineTool, ...statsRenderers(contextOutlineTool.label, outlineTable) });
+	pi.registerTool({ ...contextReadTool, ...statsRenderers(contextReadTool.label, readTable) });
+	pi.registerTool({ ...editContextTool, ...statsRenderers(editContextTool.label, editTable) });
 	pi.on("turn_end", (event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
 		const drafts = pendingDraftsBySession.get(sessionId);
