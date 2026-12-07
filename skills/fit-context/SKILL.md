@@ -54,6 +54,14 @@ Therefore:
 
 ## How-to
 
+### First, in a throwaway fork: a compaction summary
+
+Fork the target session and run `/compact` (TUI or programmatically) in the fork with these instructions:
+
+> Give the oldest chapters the same care as the newest: keep each user decision in their exact words, who decided it, and its reason or evidence, and list in order the moments that changed your understanding.
+
+Save the resulting compaction summary to a file, then close the fork. It gives one view across the whole session, which fold notes written per chunk cannot. Then edit the target session as below.
+
 ### Mode `A`
 
 > Search space: the active context window, the first window for foundation, and 2–4 windows immediately before the active one, as available. Start with the two most recent preceding windows. Compare each earlier window with the one after it. Repetition favors stopping at two or three. Relevant new or surprising information favors looking one window further back, up to four, if the curator has room.
@@ -140,6 +148,10 @@ A few assumptions should guide the heuristics:
 
 If the words depend on a prior exchange, include just enough of it to make them clear. For “Yes, but only on resume,” keep the clause that identifies what resumes.
 
+#### Decide on messages and tool calls, not thinking
+
+A thinking block is derived from the messages and tool calls around it. Make every keep, edit or fold decision on messages, tool calls and their results; not on thinking blocks. Thinking tokens do count towards the total all the same, but do not look for thinking blocks to remove. A thinking block shares the fate of the messages and tool calls it reflects.
+
 #### Judge repetition by meaning
 
 Repetition is waste. Keep only the last full occurrence. Fold duplicates with a short semantic reference to the kept occurrence, not its ID.
@@ -168,12 +180,8 @@ Check that required resources and current work remain in full, and that fold not
 
 ---
 
-## Post-edit audit
+## Resume the session
 
-Ask the user whether to start a one-off post-edit audit fork:
+Neither a compaction nor an edit starts the agent's next turn. Send it this prompt:
 
-With permission, fork the edited session. Ask:
-
-> Using only the edited (current) window, state the task, constraints and next decision. Now compare against the original outline. Which passage, if any, would change that decision? Name it and recommend restoring it or improving its fold note. Flag retained repetition separately. Do not edit.
-
-Check its findings. Close the fork after the audit.
+> Your context was compacted. Re-onboard on the project, domain, effort and circumstances, including your own session file and `<compaction summary path>`, which predates your latest messages. Check the live state before you trust any document. Then continue with `<the step in progress>`.
