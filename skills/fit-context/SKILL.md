@@ -140,6 +140,10 @@ A few assumptions should guide the heuristics:
 
 If the words depend on a prior exchange, include just enough of it to make them clear. For “Yes, but only on resume,” keep the clause that identifies what resumes.
 
+#### Decide on messages and tool calls, not thinking
+
+A thinking block is derived from the messages and tool calls around it. Make every keep, edit or fold decision on messages, tool calls and their results; not on thinking blocks. Thinking tokens do count towards the total all the same, but do not look for thinking blocks to remove. A thinking block shares the fate of the messages and tool calls it reflects.
+
 #### Judge repetition by meaning
 
 Repetition is waste. Keep only the last full occurrence. Fold duplicates with a short semantic reference to the kept occurrence, not its ID.
