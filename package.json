@@ -1,6 +1,6 @@
 {
   "name": "@giladbarnea/pi-self-edit-context",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Let a Pi agent edit its own context window mid-run.",
   "repository": { "type": "git", "url": "git+https://github.com/giladbarnea/pi-self-edit-context.git" },
   "homepage": "https://github.com/giladbarnea/pi-self-edit-context#readme",
@@ -9,7 +9,7 @@
   "author": "Gilad Barnea",
   "license": "MIT",
   "type": "module",
-  "files": ["index.ts", "render.ts", "skills"],
+  "files": ["index.ts", "render.ts", "skills", "README.md", "LICENSE"],
   "scripts": { "test": "node --test test/*.test.mjs" },
   "engines": { "node": ">=22.19.0" },
   "devDependencies": { "@earendil-works/pi-ai": "1.8.0", "@earendil-works/pi-coding-agent": "1.8.0" },

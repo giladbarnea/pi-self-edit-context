@@ -9,10 +9,8 @@ Lets a Pi agent edit its own context window mid-run, without deleting its sessio
 
 Requires Node.js 22.19.0 or newer and Pi. The maintained Pi lines are 1.7.x and 1.8.x.
 
-Install from [GitHub](https://github.com/giladbarnea/pi-self-edit-context):
-
 ```sh
-pi install git:github.com/giladbarnea/pi-self-edit-context
+pi install npm:@giladbarnea/pi-self-edit-context
 ```
 
 Or, from a checkout:
