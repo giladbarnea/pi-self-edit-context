@@ -1,87 +1,94 @@
----
-last_updated: 2026-12-05T09-50
----
-# pi-self-edit-context
+<div align="center">
 
-Lets a Pi agent edit its own context window mid-run, without deleting its session history.
+# Self Edit Context
+
+> **Your agent cleans up its own context, mid-run. Nothing is lost.**
+
+[![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-self-edit-context.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-self-edit-context)
+[![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-self-edit-context.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-self-edit-context/actions/workflows/test.yml)
+[![Pi 1.7 and 1.8](https://shieldcn.dev/badge/Pi-1.7_%7C_1.8.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
+[![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-self-edit-context.svg?variant=secondary)](https://github.com/giladbarnea/pi-self-edit-context/blob/main/LICENSE)
+
+Compaction squashes older history into one summary. Self Edit Context lets the agent choose what to keep, fold or drop, and every original can come back.
+
+</div>
+
+---
 
 ## Install
-
-Requires Node.js 22.19.0 or newer and Pi. The maintained Pi lines are 1.7.x and 1.8.x.
 
 ```sh
 pi install npm:@giladbarnea/pi-self-edit-context
 ```
 
-Or, from a checkout:
+Pi 1.7 & 1.8 · Node ≥ 22.19 · no API key or extra model.
 
-```sh
-pi install .
-```
+Then ask the agent to fit its context. It has three tools and a skill; there are no slash commands.
 
-Restart Pi or run `/reload`. To try it for one session without installing:
+---
 
-```sh
-pi -e ./index.ts
-```
+## Fold, don't forget
 
-Ask the agent to inspect its context with `context_outline`, read a long user message with `context_read`, then use `edit_context` to replace, fold or restore entries.
-These are agent tools, not slash commands. No API key or additional model is needed by the extension itself.
+- **Edits, not deletions:** they change what Pi sends from the next request on. The session file keeps every original, and edits survive resume.
+- **Every fold leaves a note:** removed entries stay under a visible note, and `restore` brings any of them back, even after folds and restores are mixed.
+- **Costs shown up front:** a dry run reports the tokens freed and how much prompt cache the edit rewrites, then applies as that exact plan.
+- **Refuses broken requests:** an edit that would orphan a tool call or result, or break Anthropic's message order, changes nothing and names the entry at fault.
 
-Edits change future model requests, not the stored originals. This is not a way to erase secrets from session files.
-An edit can remove useful context and invalidate the prompt cache from the earliest change onward. Use a dry run to inspect that cost first.
-Both tool descriptions tell the agent to plan the whole reduction from one outline, then apply it in one `edit_context` call: each call near the start of the context rewrites almost the whole prompt cache, and an applied edit hides the original it replaced.
+Not a way to erase secrets: the session file still holds them.
 
-## `context_outline`
+---
 
-Outlines the context as nested bullets. The header gives the real context size from Pi's usage meter (`ctx.getContextUsage()`, the same source as the footer). Per-entry and per-block sizes are estimates at ~4 characters per token, marked `est.`, for comparing entries; Pi has no per-message tokenizer. Each listed entry shows its ID, role, time and estimated size. Non-user text is a first-line preview.
+## Three tools
 
-User messages are always listed and keep their line breaks. Up to 4,000 UTF-16 code units, their text appears in full. Longer messages show excerpts sampled across their lines. A single long line shows both ends. Each gap names the characters it omits and the `context_read` call that reads from its start, such as `[characters 2048–6047 omitted; read them with context_read {"id": "abc12345", "offset": 2048}]`. The 4,000-unit preview cap includes these markers.
+| Tool | What the agent does with it |
+|---|---|
+| `context_outline` | Sees its context as entries with IDs and sizes, under Pi's real usage meter. |
+| `context_read` | Reads a long user message exactly, 4,000 characters per page. |
+| `edit_context` | Replaces, folds or restores entries, in one batch. |
 
-Other entries of 2k+ est. tokens are listed individually by default. Each run of smaller entries is one line with its bounds, size and thinking. A line under the header totals what the outline collapsed, such as `Small entries (under 2.0k each): 340 entries, ~170.0k, 34% of the context.`; the share is of the whole context's estimate. `{minTokens: 0}` lists every entry, with no total. `{from, to}` lists only the entries from one entry ID to another, such as one run's bounds, at the given `minTokens`; the header still gives the whole context.
+`edit_context` operations, by ID from the outline:
 
-An assistant entry's blocks nest under it with their own IDs: `.t0` thinking, `.x0` text, `.c0` call. Each tool result nests under its call. Block IDs come from the entry's original content, so they stay the same across edits; text an edit inserted gets a note ID (`.n0`). Edited entries are marked `edited`, the header counts removed entries, and `{removed: true}` lists them. Sizes count what Pi sends to the session's current model, by the rules of Pi's own message transform (mirrored here, because Pi does not expose it to extensions): a thinking block that another model wrote is dropped before sending, signature included, so it costs 0; a block the current model wrote counts its thinking and signature. An entry's size is the sum of its blocks, so the header total equals the sum of the lines.
+- **`{id, replacement}`:** replace an entry or a thinking or text block; `null` removes it.
+- **`{fold: callBlockId, note}`:** a tool call and its result become one note.
+- **`{foldRange: {from, to, note}}`:** a stretch of entries becomes one note.
+- **`{dropThinking: {before, except?}}`:** drop older thinking blocks.
+- **`{restore: entryId}`:** bring back the stored original.
 
-## `context_read`
+Add `dryRun: true` to preview; `{apply: planId}` commits that plan. Each result renders in the transcript as a compact table.
 
-`{id, offset?}` returns an exact page of a current user message: at most 4,000 characters (Unicode code points), from `offset` (zero-based, default `0`). The page starts with the message ID, the inclusive range and the total, then the next offset while text remains, a blank line, and the text:
+---
 
-```text
-Message abc12345 — characters 2048–6047 of 12000
-Next offset: 6048
+## A skill for what to keep
 
-…
-```
+The bundled `fit-context` skill tells the agent how to decide:
 
-Offsets that are not whole numbers or fall outside the text are refused, as are IDs of entries that are not user messages, are removed by edits, or are not in the context.
+- **Keep in full:** the foundation (onboarding, responsibilities, the user's words) and the current work.
+- **Edit:** entries with signal buried in noise, keeping the signal verbatim.
+- **Fold:** finished chapters, with a note on when to restore them; pure noise, with about ten words.
 
-## `edit_context`
+It has two modes: one for an agent with a bounded task, and one for an always-on agent whose session spans many context windows.
 
-Operations, by ID from the outline:
+---
 
-- `{id, replacement}`: with an entry ID, replace the whole message with text, or remove it with `null`, which leaves a short note in its place, as a one-entry `foldRange` would. With a thinking or text block ID, replace just that block with a short text note, or drop it with `null`.
-- `{fold: callBlockId, note}`: replace a tool call with a note and remove its result, in one step.
-- `{dropThinking: {before: entryId, except?: [entry or block IDs]}}`: drop every thinking block in the entries before that entry, except the ones named.
-- `{foldRange: {from, to, note}}`: replace a contiguous stretch of entries with one note the agent writes. Its first user or assistant message holds the note; the rest are removed. The note also names the earlier notes it hides. A range that would split a call from its result is refused.
-- `{restore: entryId}`: bring an edited or removed entry back to its stored original. A call entry comes back with its results, and a result comes back with the entry holding its call, so a restore is always sendable.
+## Under the hood
 
-A fold's note is a bead over what it folds, like a collapsed toggle. Restoring the entry that holds it brings back the whole range as stored, including the ranges of older notes inside it. Restoring any other member brings back only that member, and the note stays over the rest. So every removed entry stays under a visible note, however folds and restores are mixed. Each range's bounds and note holder are stored in one custom session entry, `self-edit-context.range`, which the model never sees, so this survives a reload. Pi keeps only its own fields on `context_edit` entries, so the bounds cannot live there.
+- **Native edits:** queued edits return from Pi's `turn_end` as `context_edit` entries. Pi validates them and rebuilds the running agent's context.
+- **Honest sizes:** the outline's header is Pi's own meter. Entry sizes are estimates at ~4 characters per token, counting only what Pi sends to the current model, so another model's thinking costs 0.
+- **Stale outlines fold themselves:** an apply folds older outlines and reads that lose the prompt cache anyway, each leaving a restorable note.
+- **Range bookkeeping** lives in a `self-edit-context.range` session entry the model never sees, so folds survive a reload.
 
-Operations in one batch apply in order to a working copy of the context: `[{restore: E}, {fold: "E.c1"}]` restores E, then folds its second call. The batch's edits are the entries whose final content differs from the current context; a batch that changes nothing is refused.
+### Works well with
 
-Every report, dry run or not, gives Pi's usage meter (a dry run's "Context now", an apply's "Context before this edit", since the meter updates only after the next response), the tokens freed, the earliest change and how many tokens after it lose the prompt cache once, and confirms every call still has its result. It returns a plan ID, and `{apply: planId}` commits that exact plan without resending it.
+- [`@giladbarnea/pi-simple-team`](https://github.com/giladbarnea/pi-simple-team): teammates see their context use with `get_context_window_usage`, and can fold it instead of handing off.
+- [`@giladbarnea/pi-self-context-meter`](https://github.com/giladbarnea/pi-self-context-meter): the agent checks its runway before deciding to fold.
+- [`@giladbarnea/pi-custom-footer`](https://github.com/giladbarnea/custom-footer): its loaded-skills row updates as context edits remove or restore skills.
+- [`@giladbarnea/pi-context-auto-heads-up`](https://github.com/giladbarnea/pi-context-auto-heads-up): its configurable heads-ups (50%, 75%, 90% by default) can tell the agent when to fold.
 
-Edits are refused, and change nothing, naming the entry or block at fault, if they would leave a call without its result or the reverse, make the context start with a non-user message, put a Pi system entry (a prompt or tool-set update) between two assistant messages with no user message or tool result between them, or touch the agent's current message. Pi sends such a system entry right after the first assistant message, and Anthropic rejects that request. Starting a range at a user message avoids it, because the user message then holds the note.
+---
 
-## Outlines and reads fold themselves
-
-When edits apply, earlier `context_outline` results, and `context_read` pages, after the batch's earliest change are folded in the same batch. They lose the prompt cache anyway, so this costs nothing. Those before the earliest change are left, and the report names them, since folding one would move the cache break earlier. An outline is also left when folding it would put a Pi system entry right after an assistant message, which Anthropic rejects; this happens when something changed the tool set after that outline, with no call in its message. The report names it and the system entry. Each folded outline leaves a note: when it was taken and what it showed, including its stretch, which of the entries it lists are now removed (counted from the session, so the note stays accurate when an outline is restored and folded again), and `{"restore": entryId}` to bring it back. Restoring it shows what the agent saw and the IDs it needs to restore the removed entries themselves. A folded read leaves a short note, such as `[Read message abc12345, characters 2048–6047. {"restore": "def67890"} brings it back.]`. Refused reads are not folded.
-
-## How it works
-
-Edits are queued and returned from Pi's `turn_end` boundary as native `context_edit` entries. Pi validates and appends them, then rebuilds the running agent's context, so they apply from the next request in the same run and survive resume. The session file keeps every original message.
-
-## Development and CI
+## Development
 
 ```sh
 npm ci
@@ -89,13 +96,8 @@ npm test
 npm pack --dry-run
 ```
 
-`npm test` uses the locally installed Pi CLI and real `pi -p` sessions against a scripted stand-in model. No external model calls occur.
-Each session gets an isolated home and agent directory, with no inherited credentials or extension configuration.
-The locked development version is Pi 1.8.0. CI also installs exact Pi 1.7.0 packages and checks the installed versions before testing.
+To try a checkout without installing: `pi -e ./index.ts`. To install one: `pi install .`, then `/reload`.
 
-The CI workflow runs on pull requests, pushes to `main` and manual dispatch. It uses Node.js 22.19.0 and read-only repository permissions.
-The suite checks that a real Pi start loads the extension from a local path and as Pi's Git install leaves it (`test/live-load.test.mjs`), that the mirrored transform rule agrees with Pi's own on the installed version (`test/is-sent-parity.test.mjs`), restore trails (`test/restore-trails.test.mjs`), next-request edits, dry runs, the meter in edit reports, stretch outlines and their refusals, sampled user-message gaps, exact `context_read` pages and refusals, the small-entry total, the planning guidance in both tool descriptions, saved plans, stable block IDs, call/result pairing, system-entry order, refusals, restores, and outline and read folding.
-It also opens a synthetic session that switched from GPT to another model and checks that the estimates ignore the GPT signatures Pi drops, while the same model posing as GPT still counts them.
-It also previews the package contents. CI does not publish packages or make model requests.
+Tests run real `pi -p` sessions against a scripted model, in isolated homes, with no model calls. CI runs them on Pi 1.7.0 and 1.8.0.
 
-`test/monkey.test.mjs` drives a seeded random agent through ~40 batches of folds, ranges, restores, thinking drops and block edits, valid or not, often using IDs remembered from older outlines, and toggles a tool mid-turn, by a call and from an event after each outline, so Pi records system entries, then restores everything. It checks that every request stays sendable, including that Anthropic's request rules accept it (each request is rebuilt offline through Pi's and pi-ai's Anthropic converter, in `test/fixtures/anthropic-request.mjs`), refusals and dry runs persist nothing, folds remove the result of the call their ID originally named, every removed entry stays under a visible note of a range still in force after every batch, outline counts agree with the removed list, and full restore brings every message back byte for byte. `MONKEY_SEEDS=1,2,…` and `MONKEY_ACTS=n` widen the search.
+A seeded monkey test drives ~40 random batches of folds, ranges, restores and edits, then checks that every request stays sendable under Anthropic's rules and that full restore brings every message back byte for byte.
