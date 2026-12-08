@@ -1,18 +1,52 @@
 {
   "name": "@giladbarnea/pi-self-edit-context",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Let a Pi agent edit its own context window mid-run.",
-  "repository": { "type": "git", "url": "git+https://github.com/giladbarnea/pi-self-edit-context.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/giladbarnea/pi-self-edit-context.git"
+  },
   "homepage": "https://github.com/giladbarnea/pi-self-edit-context#readme",
-  "bugs": { "url": "https://github.com/giladbarnea/pi-self-edit-context/issues" },
-  "keywords": ["pi-package", "pi", "pi-agent", "pi-coding-agent", "context-window"],
+  "bugs": {
+    "url": "https://github.com/giladbarnea/pi-self-edit-context/issues"
+  },
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-agent",
+    "pi-coding-agent",
+    "context-window"
+  ],
   "author": "Gilad Barnea",
   "license": "MIT",
   "type": "module",
-  "files": ["index.ts", "render.ts", "skills", "README.md", "LICENSE"],
-  "scripts": { "test": "node --test test/*.test.mjs" },
-  "engines": { "node": ">=22.19.0" },
-  "devDependencies": { "@earendil-works/pi-ai": "1.8.0", "@earendil-works/pi-coding-agent": "1.8.0" },
-  "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": "*" },
-  "pi": { "extensions": ["./index.ts"], "skills": ["./skills"] }
+  "files": [
+    "index.ts",
+    "render.ts",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  }
 }
