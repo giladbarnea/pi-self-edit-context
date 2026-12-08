@@ -1,6 +1,6 @@
 {
   "name": "@giladbarnea/pi-self-edit-context",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Let a Pi agent edit its own context window mid-run.",
   "repository": {
     "type": "git",
