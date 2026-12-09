@@ -291,6 +291,13 @@ function rawRows(theme: Theme, name: string, text: string, context: ToolRenderCo
 	return new Text([head, ...shown.map((line) => theme.fg("toolOutput", line)), ...hint].join("\n"), 0, 0);
 }
 
+/** An error or refusal: the red label and its first line; the rest only when expanded, wrapped then so nothing is cut. */
+function errorRows(theme: Theme, name: string, text: string, expanded: boolean): Component {
+	const [first, ...rest] = text.split("\n");
+	const head = `${label(theme, "error", name)}${theme.fg("dim", " · ")}${theme.fg("error", first!)}`;
+	return new Rows([head, ...(expanded ? rest.map((line) => `  ${theme.fg("error", line)}`) : [])], expanded);
+}
+
 /** Parsed tables by result content, so a redraw, resize or expansion does not parse again. */
 const parsedByContent = new WeakMap<object, Table | undefined>();
 
@@ -303,7 +310,7 @@ export function statsRenderers(name: string, parse: Parse) {
 		renderCall: (_args: unknown, theme: Theme, context: ToolRenderContext): Component => new Rows(context.isPartial ? [label(theme, "warning", name)] : [], false),
 		renderResult: (result: ToolResult, options: ToolRenderResultOptions, theme: Theme, context: ToolRenderContext): Component => {
 			const text = textOf(result);
-			if (context.isError) return new Text([label(theme, "error", name), ...text.split("\n").map((line) => theme.fg("error", line))].join("\n"), 0, 0);
+			if (context.isError) return errorRows(theme, name, text, options.expanded);
 			if (!parsedByContent.has(result.content)) parsedByContent.set(result.content, parse(text, (context.args ?? {}) as Record<string, unknown>));
 			const table = parsedByContent.get(result.content);
 			if (!table) return rawRows(theme, name, text, context);
