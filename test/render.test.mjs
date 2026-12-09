@@ -81,6 +81,13 @@ test("the approved colors: accent label, warning for 2.0k+ sizes, muted names an
 	for (const [rendered, fragments] of expected) for (const fragment of fragments) assert.ok(rendered.includes(fragment), `should contain ${fragment}:\n${rendered}`);
 });
 
+test("an error's colors: the bullet and every line of its text in error, the name in text, a dim separator", () => {
+	const text = "Refused: first line\nsecond line";
+	const [collapsed, expanded] = ask([false, true].map((expanded) => ({ kind: "colors", toolName: "edit_context", args: {}, text, isError: true, expanded })));
+	assert.equal(collapsed, "[error:● ][text:*Edit Context*][dim: · ][error:Refused: first line]");
+	assert.equal(expanded, `${collapsed}\n  [error:second line]`);
+});
+
 test("a narrow pane clips collapsed rows with an ellipsis and wraps expanded rows, so expanding shows every fact", () => {
 	const names = Object.keys(APPROVED);
 	const shown = rowsOf(names.flatMap((toolName) => [sceneCall(toolName, { width: 40 }), sceneCall(toolName, { width: 40, expanded: true })]));
@@ -104,14 +111,26 @@ test("a running call shows its label until the result arrives, then only the res
 	assert.deepEqual(shown, [["● Context Outline"], ["● Context Read"], ["● Edit Context"], APPROVED.context_read]);
 });
 
-test("an error or refusal shows the label and every line of its text, at any width", () => {
-	const refusal = "No edits applied, because call 15cb4b84.c0 would lose its result; result 5bfb40ea would lose its call\nsecond line";
-	const flat = (text) => text.replace(/\s+/g, " ");
-	// Pi's Text pads rows to the pane with spaces; compare what is visible.
-	for (const shown of rowsOf([110, 30].map((width) => ({ toolName: "edit_context", args: { operations: [] }, result: { text: refusal, isError: true }, width }))).map((rows) => rows.map((row) => row.trimEnd()))) {
-		assert.equal(shown[0], "● Edit Context");
-		assert.equal(flat(shown.slice(1).join(" ")), flat(refusal), "nothing of the refusal is hidden");
-	}
+test("an error or refusal shows the red label and its first line collapsed, every line expanded, at any width", () => {
+	const refusal = "Refused: fold 15cb4b84.c9 names no block in context.\nNothing changed. Take a fresh context_outline and plan the edit from it.";
+	const oneLine = "Refused: fold 15cb4b84.c9 names no block in context.";
+	const call = (text, width, expanded) => ({ toolName: "edit_context", args: { operations: [] }, result: { text, isError: true }, width, expanded });
+	const [collapsed, expanded, narrowCollapsed, narrowExpanded, single, singleExpanded] = rowsOf([
+		call(refusal, 110, false),
+		call(refusal, 110, true),
+		call(refusal, 30, false),
+		call(refusal, 30, true),
+		call(oneLine, 110, false),
+		call(oneLine, 110, true),
+	]);
+	assert.deepEqual(collapsed, ["● Edit Context · Refused: fold 15cb4b84.c9 names no block in context."]);
+	assert.deepEqual(expanded, [collapsed[0], "  Nothing changed. Take a fresh context_outline and plan the edit from it."]);
+	assert.deepEqual(narrowCollapsed, ["● Edit Context · Refused: fol…"], "collapsed clips the first line to one row");
+	const flat = (lines) => lines.join(" ").replace(/\s+/g, " ").trim();
+	assert.ok(!narrowExpanded.some((row) => row.includes("…")), `nothing is clipped when expanded:\n${narrowExpanded.join("\n")}`);
+	assert.equal(flat(narrowExpanded), flat([`● Edit Context · ${refusal}`]), "expanded shows every word of the refusal");
+	assert.deepEqual(single, collapsed, "a one-line error is its collapsed row");
+	assert.deepEqual(singleExpanded, collapsed, "a one-line error is not repeated when expanded");
 });
 
 test("text the renderer does not recognize is shown as is under the label: the first 10 lines collapsed, all of it expanded", () => {
@@ -167,9 +186,10 @@ const SCENARIOS = [
 	["automatic-fold-before-system-entry", undefined, { SCRIPTED_MODEL_TOOLS_ON_OUTLINE: "1" }],
 	["automatic-folds-of-one-entry-before-system-entry", undefined, { SCRIPTED_MODEL_TOOLS_ON_OUTLINE: "on" }],
 ];
-const CONTEXT_TOOLS = new Set(["context_outline", "context_read", "edit_context"]);
+const LABELS = { context_outline: "Context Outline", context_read: "Context Read", edit_context: "Edit Context" };
+const CONTEXT_TOOLS = new Set(Object.keys(LABELS));
 
-test("every result the real tools write across the scripted scenarios is tabulated, and every error is shown whole", () => {
+test("every result the real tools write across the scripted scenarios is tabulated, and every error shows its first line collapsed and all of it expanded", () => {
 	const results = SCENARIOS.flatMap(([script, prompt = "ORIGINAL-REQUEST: anything", environment = {}]) => {
 		const { entries } = runAgent(script, prompt, environment);
 		const calls = new Map(entries.flatMap((entry) => (entry.message?.role === "assistant" ? entry.message.content.filter((block) => block.type === "toolCall").map((block) => [block.id, block]) : [])));
@@ -178,12 +198,17 @@ test("every result the real tools write across the scripted scenarios is tabulat
 			.map(({ message }) => ({ script, toolName: message.toolName, args: calls.get(message.toolCallId).arguments, result: { text: message.content.map((block) => block.text ?? "").join(""), isError: message.isError } }));
 	});
 	const shown = rowsOf(results);
+	const expanded = rowsOf(results.map((result) => ({ ...result, expanded: true })));
 	const tables = parse(results.map(({ toolName, result, args }) => [toolName, result.text, args]));
 	const seen = { context_outline: 0, context_read: 0, edit_context: 0, errors: 0, removedLists: 0, stretches: 0, applies: 0, pages: 0, autoFolds: 0 };
 	results.forEach(({ script, toolName, args, result }, index) => {
 		if (result.isError) {
 			seen.errors += 1;
-			assert.equal(shown[index].slice(1).join(" ").replace(/\s+/g, " ").trim(), result.text.replace(/\s+/g, " ").trim(), `${script}: the error is shown whole`);
+			const flat = (text) => text.replace(/\s+/g, " ").trim();
+			const label = `● ${LABELS[toolName]} · `;
+			assert.equal(shown[index].length, 1, `${script}: the collapsed error is one row`);
+			assert.ok(`${label}${result.text.split("\n")[0]}`.startsWith(shown[index][0].replace(/…$/, "")), `${script}: the collapsed row is the label and the error's first line: ${shown[index][0]}`);
+			assert.equal(flat(expanded[index].join(" ")), flat(`${label}${result.text}`), `${script}: the expanded error is shown whole`);
 			return;
 		}
 		seen[toolName] += 1;

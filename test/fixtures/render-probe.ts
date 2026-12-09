@@ -9,7 +9,7 @@ import { editTable, outlineTable, readTable } from "../../render.ts";
 type Request =
 	| { kind: "rows"; toolName: string; args: Record<string, unknown>; text?: string; isError?: boolean; width: number; expanded: boolean }
 	| { kind: "parse"; toolName: string; args: Record<string, unknown>; text: string }
-	| { kind: "colors"; toolName: string; args: Record<string, unknown>; text: string };
+	| { kind: "colors"; toolName: string; args: Record<string, unknown>; text: string; isError?: boolean; expanded?: boolean };
 
 const PARSERS: Record<string, (text: string, args: Record<string, unknown>) => unknown> = { context_outline: outlineTable, context_read: readTable, edit_context: editTable };
 /** A theme that writes its tokens out, so a test can read which color each fact has. */
@@ -32,8 +32,9 @@ function rows(request: Extract<Request, { kind: "rows" }>): { rows: string[]; ov
 function answer(request: Request): unknown {
 	if (request.kind === "rows") return rows(request);
 	if (request.kind === "parse") return PARSERS[request.toolName]!(request.text, request.args) ?? null;
-	const context = { args: request.args, isError: false, isPartial: false, expanded: false };
-	return tools.get(request.toolName)!.renderResult!({ content: [{ type: "text", text: request.text }], details: undefined }, { expanded: false, isPartial: false }, tokenTheme as never, context as never).render(400).join("\n");
+	const [isError, expanded] = [request.isError ?? false, request.expanded ?? false];
+	const context = { args: request.args, isError, isPartial: false, expanded };
+	return tools.get(request.toolName)!.renderResult!({ content: [{ type: "text", text: request.text }], details: undefined }, { expanded, isPartial: false }, tokenTheme as never, context as never).render(400).join("\n");
 }
 
 export default function (pi: ExtensionAPI): void {
