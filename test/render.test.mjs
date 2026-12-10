@@ -133,6 +133,26 @@ test("an error or refusal shows the red label and its first line collapsed, ever
 	assert.deepEqual(singleExpanded, collapsed, "a one-line error is not repeated when expanded");
 });
 
+test("an expanded error's later lines wrap under their two-space indent, not at the left edge", () => {
+	const text = "Refused: two problems.\nNo edits applied, because call 15cb4b84.c9 would lose its result; call 3d8655ee.c0 would lose its result";
+	const [rows] = rowsOf([{ toolName: "edit_context", args: { operations: [] }, result: { text, isError: true }, width: 46, expanded: true }]);
+	const rest = rows.findIndex((row) => row.startsWith("  No edits"));
+	assert.ok(rest > 0 && rows.length - rest > 1, `the second line must wrap at 46 columns:\n${rows.join("\n")}`);
+	assert.ok(rows.slice(rest).every((row) => row.startsWith("  ") && row[2] !== " "), `every wrapped row sits under the indent:\n${rows.join("\n")}`);
+	assert.equal(rows.slice(rest).join(" ").replace(/\s+/g, " ").trim(), text.split("\n")[1], "no word is lost");
+});
+
+test("Pretty Codemode's renderer lookup gets each tool's registered definition, nothing for other tools, and nothing before registration", () => {
+	const names = ["context_outline", "context_read", "edit_context", "team_status"];
+	const answers = ask(names.map((toolName) => ({ kind: "lookup", toolName })));
+	assert.deepEqual(answers, [
+		{ registered: true, answered: true, sameDefinition: true, beforeRegistration: null },
+		{ registered: true, answered: true, sameDefinition: true, beforeRegistration: null },
+		{ registered: true, answered: true, sameDefinition: true, beforeRegistration: null },
+		{ registered: false, answered: false, sameDefinition: false, beforeRegistration: null },
+	]);
+});
+
 test("text the renderer does not recognize is shown as is under the label: the first 10 lines collapsed, all of it expanded", () => {
 	const older = [...scene.outline.split("\n"), ...Array.from({ length: 12 }, (_, index) => `- an older outline line ${index}`)].join("\n");
 	const lines = older.split("\n");

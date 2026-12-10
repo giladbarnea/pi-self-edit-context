@@ -243,22 +243,29 @@ export function editTable(text: string, args: Record<string, unknown>): Table | 
 	};
 }
 
-/** Rows rendered once per width: clipped with "…" while collapsed, wrapped when expanded, so nothing is cut. */
+/** Rows rendered once per width: clipped with "…" while collapsed, wrapped when expanded, so nothing is cut.
+ * Indented rows follow, two columns in, and wrap under that indent. */
 class Rows implements Component {
 	private readonly rows: string[];
 	private readonly wrap: boolean;
+	private readonly indented: string[];
 	private width?: number;
 	private lines: string[] = [];
-	constructor(rows: string[], wrap: boolean) {
+	constructor(rows: string[], wrap: boolean, indented: string[] = []) {
 		this.rows = rows;
 		this.wrap = wrap;
+		this.indented = indented;
 	}
 	invalidate(): void {
 		this.width = undefined;
 	}
 	render(width: number): string[] {
 		if (this.width === width) return this.lines;
-		this.lines = this.wrap ? this.rows.flatMap((row) => wrapTextWithAnsi(row, width)) : this.rows.map((row) => truncateToWidth(row, width, "…"));
+		const indent = " ".repeat(Math.min(2, width - 1));
+		this.lines = [
+			...(this.wrap ? this.rows.flatMap((row) => wrapTextWithAnsi(row, width)) : this.rows.map((row) => truncateToWidth(row, width, "…"))),
+			...this.indented.flatMap((row) => wrapTextWithAnsi(row, width - indent.length).map((part) => indent + part)),
+		];
 		this.width = width;
 		return this.lines;
 	}
@@ -295,7 +302,7 @@ function rawRows(theme: Theme, name: string, text: string, context: ToolRenderCo
 function errorRows(theme: Theme, name: string, text: string, expanded: boolean): Component {
 	const [first, ...rest] = text.split("\n");
 	const head = `${label(theme, "error", name)}${theme.fg("dim", " · ")}${theme.fg("error", first!)}`;
-	return new Rows([head, ...(expanded ? rest.map((line) => `  ${theme.fg("error", line)}`) : [])], expanded);
+	return new Rows([head], expanded, expanded ? rest.map((line) => theme.fg("error", line)) : []);
 }
 
 /** Parsed tables by result content, so a redraw, resize or expansion does not parse again. */

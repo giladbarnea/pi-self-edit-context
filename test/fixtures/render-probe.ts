@@ -1,7 +1,7 @@
 // Renders saved calls of the three tools inside a real Pi process, since index.ts loads only through Pi's extension loader.
 // Reads requests from $RENDER_REQUESTS and writes one answer per request to $RENDER_ANSWERS, at session start.
 import { readFileSync, writeFileSync } from "node:fs";
-import { initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createEventBus, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import selfEditContext from "../../index.ts";
 import { editTable, outlineTable, readTable } from "../../render.ts";
@@ -9,14 +9,31 @@ import { editTable, outlineTable, readTable } from "../../render.ts";
 type Request =
 	| { kind: "rows"; toolName: string; args: Record<string, unknown>; text?: string; isError?: boolean; width: number; expanded: boolean }
 	| { kind: "parse"; toolName: string; args: Record<string, unknown>; text: string }
-	| { kind: "colors"; toolName: string; args: Record<string, unknown>; text: string; isError?: boolean; expanded?: boolean };
+	| { kind: "colors"; toolName: string; args: Record<string, unknown>; text: string; isError?: boolean; expanded?: boolean }
+	| { kind: "lookup"; toolName: string };
 
 const PARSERS: Record<string, (text: string, args: Record<string, unknown>) => unknown> = { context_outline: outlineTable, context_read: readTable, edit_context: editTable };
 /** A theme that writes its tokens out, so a test can read which color each fact has. */
 const tokenTheme = { fg: (token: string, text: string) => `[${token}:${text}]`, bold: (text: string) => `*${text}*` };
 
 const tools = new Map<string, ToolDefinition>();
-selfEditContext({ registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool), on: () => undefined } as unknown as ExtensionAPI);
+const events = createEventBus();
+/** Pretty Codemode's renderer lookup, as it asks on Pi's shared event bus. */
+function lookup(toolName: string): unknown {
+	const request: { toolName: string; renderers?: unknown } = { toolName };
+	events.emit("pi-tool-renderers:lookup", request);
+	return request.renderers;
+}
+/** What the lookup answered for each tool at the moment Pi was asked to register it. */
+const beforeRegistration: Record<string, unknown> = {};
+selfEditContext({
+	registerTool: (tool: ToolDefinition) => {
+		beforeRegistration[tool.name] = lookup(tool.name) ?? null;
+		tools.set(tool.name, tool);
+	},
+	on: () => undefined,
+	events,
+} as unknown as ExtensionAPI);
 
 /** The call as Pi's own component draws it: plain-text rows without the blank row before it, and whether any row overflowed the width. */
 function rows(request: Extract<Request, { kind: "rows" }>): { rows: string[]; overflow: string[] } {
@@ -32,6 +49,10 @@ function rows(request: Extract<Request, { kind: "rows" }>): { rows: string[]; ov
 function answer(request: Request): unknown {
 	if (request.kind === "rows") return rows(request);
 	if (request.kind === "parse") return PARSERS[request.toolName]!(request.text, request.args) ?? null;
+	if (request.kind === "lookup") {
+		const answer = lookup(request.toolName);
+		return { registered: tools.has(request.toolName), answered: answer !== undefined, sameDefinition: answer !== undefined && answer === tools.get(request.toolName), beforeRegistration: beforeRegistration[request.toolName] ?? null };
+	}
 	const [isError, expanded] = [request.isError ?? false, request.expanded ?? false];
 	const context = { args: request.args, isError, isPartial: false, expanded };
 	return tools.get(request.toolName)!.renderResult!({ content: [{ type: "text", text: request.text }], details: undefined }, { expanded, isPartial: false }, tokenTheme as never, context as never).render(400).join("\n");
