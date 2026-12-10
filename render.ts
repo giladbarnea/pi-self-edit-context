@@ -243,22 +243,28 @@ export function editTable(text: string, args: Record<string, unknown>): Table | 
 	};
 }
 
-/** Rows rendered once per width: clipped with "…" while collapsed, wrapped when expanded, so nothing is cut. */
+/** Rows rendered once per width: clipped with "…" while collapsed, wrapped when expanded, so nothing is cut.
+ * Indented rows follow behind a two-column lead (spaces, or the faint rule), clipped or wrapped under it. */
 class Rows implements Component {
 	private readonly rows: string[];
 	private readonly wrap: boolean;
+	private readonly indented: string[];
+	private readonly lead: string;
 	private width?: number;
 	private lines: string[] = [];
-	constructor(rows: string[], wrap: boolean) {
+	constructor(rows: string[], wrap: boolean, indented: string[] = [], lead = "  ") {
 		this.rows = rows;
 		this.wrap = wrap;
+		this.indented = indented;
+		this.lead = lead;
 	}
 	invalidate(): void {
 		this.width = undefined;
 	}
 	render(width: number): string[] {
 		if (this.width === width) return this.lines;
-		this.lines = this.wrap ? this.rows.flatMap((row) => wrapTextWithAnsi(row, width)) : this.rows.map((row) => truncateToWidth(row, width, "…"));
+		const fit = (row: string, rowWidth: number): string[] => (this.wrap ? wrapTextWithAnsi(row, rowWidth) : [truncateToWidth(row, rowWidth, "…")]);
+		this.lines = [...this.rows.flatMap((row) => fit(row, width)), ...this.indented.flatMap((row) => fit(row, Math.max(1, width - 2)).map((part) => this.lead + part))];
 		this.width = width;
 		return this.lines;
 	}
@@ -272,7 +278,7 @@ function label(theme: Theme, bullet: ThemeColor, name: string): string {
 	return `${theme.fg(bullet, "● ")}${theme.fg("text", theme.bold(name))}`;
 }
 
-/** Header row: the label and the summary facts. Then a muted row of column names and the data rows, flush left, padded per column. */
+/** Header row: the label and the summary facts. Then a muted row of column names and the data rows, padded per column. */
 function tableRows(theme: Theme, name: string, table: Table): string[] {
 	const header = [label(theme, "accent", name), ...table.summary.map((cell) => paint(theme, cell))].join(theme.fg("dim", " · "));
 	const grid: Cell[][] = table.columns && table.rows.length > 0 ? [table.columns.map((text): Cell => ({ text, token: "muted" })), ...table.rows] : table.rows;
@@ -295,7 +301,7 @@ function rawRows(theme: Theme, name: string, text: string, context: ToolRenderCo
 function errorRows(theme: Theme, name: string, text: string, expanded: boolean): Component {
 	const [first, ...rest] = text.split("\n");
 	const head = `${label(theme, "error", name)}${theme.fg("dim", " · ")}${theme.fg("error", first!)}`;
-	return new Rows([head, ...(expanded ? rest.map((line) => `  ${theme.fg("error", line)}`) : [])], expanded);
+	return new Rows([head], expanded, expanded ? rest.map((line) => theme.fg("error", line)) : []);
 }
 
 /** Parsed tables by result content, so a redraw, resize or expansion does not parse again. */
@@ -314,7 +320,9 @@ export function statsRenderers(name: string, parse: Parse) {
 			if (!parsedByContent.has(result.content)) parsedByContent.set(result.content, parse(text, (context.args ?? {}) as Record<string, unknown>));
 			const table = parsedByContent.get(result.content);
 			if (!table) return rawRows(theme, name, text, context);
-			return new Rows(tableRows(theme, name, table), options.expanded);
+			const [header, ...rows] = tableRows(theme, name, table);
+			// The table sits behind a faint rule under the header's bullet (Gilad, Dec 9: indent B, as Code Mode draws nested calls).
+			return new Rows([header!], options.expanded, rows, `${theme.fg("borderMuted", "│")} `);
 		},
 	};
 }

@@ -1022,9 +1022,18 @@ const editContextTool = defineTool({
 });
 
 export default function selfEditContext(pi: ExtensionAPI): void {
-	pi.registerTool({ ...contextOutlineTool, ...statsRenderers(contextOutlineTool.label, outlineTable) });
-	pi.registerTool({ ...contextReadTool, ...statsRenderers(contextReadTool.label, readTable) });
-	pi.registerTool({ ...editContextTool, ...statsRenderers(editContextTool.label, editTable) });
+	const outline = { ...contextOutlineTool, ...statsRenderers(contextOutlineTool.label, outlineTable) };
+	const read = { ...contextReadTool, ...statsRenderers(contextReadTool.label, readTable) };
+	const edit = { ...editContextTool, ...statsRenderers(editContextTool.label, editTable) };
+	pi.registerTool(outline);
+	pi.registerTool(read);
+	pi.registerTool(edit);
+	const tools = new Map<string, object>([outline, read, edit].map((tool) => [tool.name, tool]));
+	// Pretty Codemode asks here for a nested call's renderers, so a nested context_* call draws like its direct row.
+	pi.events.on("pi-tool-renderers:lookup", (request) => {
+		const tool = tools.get((request as { toolName: string }).toolName);
+		if (tool) Object.assign(request as object, { renderers: tool });
+	});
 	pi.on("turn_end", (event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
 		const drafts = pendingDraftsBySession.get(sessionId);

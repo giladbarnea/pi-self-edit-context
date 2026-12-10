@@ -32,9 +32,11 @@ function rowsOf(calls) {
 
 const parse = (requests) => ask(requests.map(([toolName, text, args = {}]) => ({ kind: "parse", toolName, text, args })));
 
-// The approved #14 scene: the three results real Pi 1.6.0 returned to the model, and the rows of the approved images.
+// The approved #14 scene: the three results real Pi 1.6.0 returned to the model, and the rows of the approved images,
+// with the table behind the faint rule Gilad picked on Dec 9 (indent B).
 const scene = JSON.parse(readFileSync(new URL("./fixtures/stats-scene.json", import.meta.url), "utf8"));
-const APPROVED = {
+const ruled = ([header, ...rows]) => [header, ...rows.map((row) => `│ ${row}`)];
+const APPROVED = Object.fromEntries(Object.entries({
 	context_outline: [
 		"● Context Outline · 9 entries · ~6.8k est. · meter 5.2k",
 		"type       entries  est.   ",
@@ -52,7 +54,7 @@ const APPROVED = {
 		"dropThinking  1      ~21          ",
 		"auto-fold     2      not given    1 outline and 1 read",
 	],
-};
+}).map(([toolName, rows]) => [toolName, ruled(rows)]));
 const SCENE_CALLS = {
 	context_outline: { args: {}, text: scene.outline },
 	context_read: { args: { id: "3d8655ee" }, text: scene.read },
@@ -81,6 +83,14 @@ test("the approved colors: accent label, warning for 2.0k+ sizes, muted names an
 	for (const [rendered, fragments] of expected) for (const fragment of fragments) assert.ok(rendered.includes(fragment), `should contain ${fragment}:\n${rendered}`);
 });
 
+test("the table rows sit behind a borderMuted rule under the header's bullet; the header does not", () => {
+	const [edit] = ask([{ kind: "colors", toolName: "edit_context", args: SCENE_CALLS.edit_context.args, text: SCENE_CALLS.edit_context.text }]);
+	const [header, ...rows] = edit.split("\n");
+	assert.ok(header.startsWith("[accent:● ]"), header);
+	assert.equal(rows.length, 4);
+	for (const row of rows) assert.ok(row.startsWith("[borderMuted:│] "), `a table row must start with the rule: ${row}`);
+});
+
 test("an error's colors: the bullet and every line of its text in error, the name in text, a dim separator", () => {
 	const text = "Refused: first line\nsecond line";
 	const [collapsed, expanded] = ask([false, true].map((expanded) => ({ kind: "colors", toolName: "edit_context", args: {}, text, isError: true, expanded })));
@@ -91,12 +101,13 @@ test("an error's colors: the bullet and every line of its text in error, the nam
 test("a narrow pane clips collapsed rows with an ellipsis and wraps expanded rows, so expanding shows every fact", () => {
 	const names = Object.keys(APPROVED);
 	const shown = rowsOf(names.flatMap((toolName) => [sceneCall(toolName, { width: 40 }), sceneCall(toolName, { width: 40, expanded: true })]));
-	const words = (lines) => lines.join(" ").split(/\s+/).filter(Boolean);
+	const words = (lines) => lines.join(" ").split(/\s+/).filter((word) => word && word !== "│");
 	names.forEach((toolName, index) => {
 		const [collapsed, expanded] = [shown[2 * index], shown[2 * index + 1]];
 		const approved = APPROVED[toolName];
 		assert.deepEqual(collapsed, approved.map((row) => (row.length > 40 ? `${row.slice(0, 39)}…` : row)), `${toolName}: one clipped row per approved row while collapsed`);
 		assert.ok(!expanded.some((row) => row.includes("…")), `${toolName}: nothing is clipped when expanded:\n${expanded.join("\n")}`);
+		assert.ok(expanded.slice(expanded.findIndex((row) => row.startsWith("│ "))).every((row) => row.startsWith("│ ")), `${toolName}: wrapped table rows stay behind the rule:\n${expanded.join("\n")}`);
 		assert.deepEqual(words(expanded), words(approved), `${toolName}: expanded rows keep every word of the approved rows`);
 	});
 });
@@ -131,6 +142,26 @@ test("an error or refusal shows the red label and its first line collapsed, ever
 	assert.equal(flat(narrowExpanded), flat([`● Edit Context · ${refusal}`]), "expanded shows every word of the refusal");
 	assert.deepEqual(single, collapsed, "a one-line error is its collapsed row");
 	assert.deepEqual(singleExpanded, collapsed, "a one-line error is not repeated when expanded");
+});
+
+test("an expanded error's later lines wrap under their two-space indent, not at the left edge", () => {
+	const text = "Refused: two problems.\nNo edits applied, because call 15cb4b84.c9 would lose its result; call 3d8655ee.c0 would lose its result";
+	const [rows] = rowsOf([{ toolName: "edit_context", args: { operations: [] }, result: { text, isError: true }, width: 46, expanded: true }]);
+	const rest = rows.findIndex((row) => row.startsWith("  No edits"));
+	assert.ok(rest > 0 && rows.length - rest > 1, `the second line must wrap at 46 columns:\n${rows.join("\n")}`);
+	assert.ok(rows.slice(rest).every((row) => row.startsWith("  ") && row[2] !== " "), `every wrapped row sits under the indent:\n${rows.join("\n")}`);
+	assert.equal(rows.slice(rest).join(" ").replace(/\s+/g, " ").trim(), text.split("\n")[1], "no word is lost");
+});
+
+test("Pretty Codemode's renderer lookup gets each tool's registered definition, nothing for other tools, and nothing before registration", () => {
+	const names = ["context_outline", "context_read", "edit_context", "team_status"];
+	const answers = ask(names.map((toolName) => ({ kind: "lookup", toolName })));
+	assert.deepEqual(answers, [
+		{ registered: true, answered: true, sameDefinition: true, beforeRegistration: null },
+		{ registered: true, answered: true, sameDefinition: true, beforeRegistration: null },
+		{ registered: true, answered: true, sameDefinition: true, beforeRegistration: null },
+		{ registered: false, answered: false, sameDefinition: false, beforeRegistration: null },
+	]);
 });
 
 test("text the renderer does not recognize is shown as is under the label: the first 10 lines collapsed, all of it expanded", () => {
