@@ -657,6 +657,15 @@ const scripts: Record<string, ScriptStep[]> = {
 		},
 		record,
 	],
+	"outline-guard": [() => fauxAssistantMessage(fauxToolCall("context_outline", {})), record],
+	// The same outline, asked for directly and from a Code Mode script, in one message.
+	"outline-guard-codemode": [
+		() => fauxAssistantMessage([
+			fauxToolCall("context_outline", {}),
+			fauxToolCall("codemode", { code: 'const outline = await tools.context_outline({});\nreturn "NESTED-OUTLINE: " + outline.split("\\n")[0];' }),
+		]),
+		record,
+	],
 };
 
 /** The faux provider estimates usage from characters; a script can instead report a fixed provider count, as a real provider would. */

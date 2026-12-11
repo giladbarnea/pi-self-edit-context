@@ -335,6 +335,34 @@ function meterLine(usage: ContextUsage): string {
 	return `Context: ${meterReading(usage)}.`;
 }
 
+/** The person's limit in Pi's settings: the share of the model's window an outline may not bring the context to. */
+const GUARD_SETTING = "selfEditContext.outlineGuardPercent";
+const DEFAULT_GUARD_PERCENT = 90;
+
+/** @example formatCount(950312) === "950,312" */
+function formatCount(tokens: number): string {
+	return tokens.toLocaleString("en-US");
+}
+
+/**
+ * Why an outline the model would see is refused, or undefined when it fits: the meter plus the outline, counted as Pi's
+ * meter counts a tool result, must stay under the limit. A malformed setting refuses every outline until the person fixes it.
+ */
+function outlineRefusal(usage: { tokens: number; contextWindow: number }, outlineTokens: number, setting: unknown, input: Record<string, unknown>): string | undefined {
+	const percent = setting ?? DEFAULT_GUARD_PERCENT;
+	if (typeof percent !== "number" || !(percent > 0 && percent <= 100)) {
+		return `${GUARD_SETTING} in Pi's settings must be a number above 0 and at most 100, not ${JSON.stringify(setting)}. Ask the user to fix it; until then every outline is refused.`;
+	}
+	const total = usage.tokens + outlineTokens;
+	if (total * 100 < percent * usage.contextWindow) return undefined;
+	return [
+		`Outline refused: adding it would bring your context to ${formatCount(total)} tokens, ${((total / usage.contextWindow) * 100).toFixed(1)}% of the model's ${formatCount(usage.contextWindow)}-token window, which reaches the ${percent}% limit (${GUARD_SETTING} in Pi's settings, which the user sets; default ${DEFAULT_GUARD_PERCENT}).`,
+		`Your context is ${formatCount(usage.tokens)} tokens by Pi's usage meter, and this outline is ~${formatCount(outlineTokens)} est. tokens.`,
+		`Instead, write the outline to a file from Code Mode without printing it: \`await tools.write({ path: "<file>", content: await tools.context_outline(${JSON.stringify(input)}) })\`.`,
+		"Then work with that file through subagents that read it and report back only what you need, rather than reading it yourself.",
+	].join(" ");
+}
+
 const ESTIMATE_NOTE = "Sizes below are estimates at ~4 characters per token; use them to compare entries, not as real counts.";
 
 type OutlineUnit = { entry: ProjectedEntry; lines: string[]; entries: number; tokens: number; thinkingTokens: number; anchor: boolean };
@@ -1033,6 +1061,16 @@ export default function selfEditContext(pi: ExtensionAPI): void {
 	pi.events.on("pi-tool-renderers:lookup", (request) => {
 		const tool = tools.get((request as { toolName: string }).toolName);
 		if (tool) Object.assign(request as object, { renderers: tool });
+	});
+	// A call another tool made, such as a Code Mode script's, returns its outline to that tool, not to the model's context.
+	pi.on("tool_result", (event, ctx) => {
+		if (event.toolName !== OUTLINE_TOOL || event.parentToolCallId !== undefined) return;
+		const usage = ctx.getContextUsage();
+		if (usage?.tokens == null) return;
+		const outlineTokens = estimateTokens({ role: "toolResult", content: event.content } as Parameters<typeof estimateTokens>[0]);
+		const setting = (pi.getSettings() as { selfEditContext?: { outlineGuardPercent?: unknown } }).selfEditContext?.outlineGuardPercent;
+		const refusal = outlineRefusal({ tokens: usage.tokens, contextWindow: usage.contextWindow }, outlineTokens, setting, event.input);
+		if (refusal) return { content: [{ type: "text" as const, text: refusal }], isError: true };
 	});
 	pi.on("turn_end", (event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
