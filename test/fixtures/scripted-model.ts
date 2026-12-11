@@ -658,12 +658,13 @@ const scripts: Record<string, ScriptStep[]> = {
 		record,
 	],
 	"outline-guard": [() => fauxAssistantMessage(fauxToolCall("context_outline", {})), record],
-	// The same outline, asked for directly and from a Code Mode script, in one message.
-	"outline-guard-codemode": [
-		() => fauxAssistantMessage([
-			fauxToolCall("context_outline", {}),
-			fauxToolCall("codemode", { code: 'const outline = await tools.context_outline({});\nreturn "NESTED-OUTLINE: " + outline.split("\\n")[0];' }),
-		]),
+	// A Code Mode script that only holds the outline as a value, and one that prints it into its output.
+	"outline-guard-codemode-value": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'const outline = await tools.context_outline({});\nreturn "VALUE-ONLY: " + outline.length;' })),
+		record,
+	],
+	"outline-guard-codemode-print": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'console.log(await tools.context_outline({}));\nreturn "PRINTED";' })),
 		record,
 	],
 };

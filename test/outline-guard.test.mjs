@@ -5,77 +5,76 @@ import { runAgent } from "./fixtures/run-agent.mjs";
 // The scripted model has a 1,000,000-token window; SCRIPTED_MODEL_PROMPT_TOKENS fixes the provider's count, so Pi's meter reads about that.
 const textOf = (message) => message.content.map((block) => block.text ?? "").join("");
 const results = (context, toolName) => context.filter((message) => message.role === "toolResult" && message.toolName === toolName);
+const CODEMODE = ["-e", "builtin:codemode", "--tools", "+codemode"];
+// A long first message makes the outline about 1k tokens, so a meter half an outline under the limit leaves wide margins.
+const LONG_PROMPT = `ORIGINAL-REQUEST: ${"lorem ipsum ".repeat(300)}`;
 
-function outlineResult(promptTokens, settings = {}, environment = {}) {
-	const { contextAfterEdit } = runAgent("outline-guard", "ORIGINAL-REQUEST: anything", { SCRIPTED_MODEL_PROMPT_TOKENS: String(promptTokens), ...environment }, { settings });
-	return results(contextAfterEdit, "context_outline").at(-1);
+function lastResult(script, toolName, promptTokens, { settings = {}, environment = {}, prompt = "ORIGINAL-REQUEST: anything", args = [] } = {}) {
+	const { contextAfterEdit } = runAgent(script, prompt, { SCRIPTED_MODEL_PROMPT_TOKENS: String(promptTokens), ...environment }, { settings, args });
+	return results(contextAfterEdit, toolName).at(-1);
 }
 
-/** The context the refusal says the outline would bring, in tokens. */
-function wouldBring(result) {
-	const total = textOf(result).match(/would bring your context to ([\d,]+) tokens/)?.[1];
-	assert.ok(total, `not a refusal with its numbers: ${textOf(result)}`);
-	return Number(total.replaceAll(",", ""));
+const outlineResult = (promptTokens, settings = {}, environment = {}, prompt = undefined) => lastResult("outline-guard", "context_outline", promptTokens, { settings, environment, prompt });
+
+const REFUSAL = /^Outline refused: it would bring your context to ([\d,]+) tokens, past the ([\d,]+) limit\. Write it to a file from Code Mode without printing it, and have subagents read the file for you\.$/;
+const count = (digits) => Number(digits.replaceAll(",", ""));
+
+/** The total and the limit a refusal names, in tokens; fails unless the result is exactly the approved refusal. */
+function refusal(result) {
+	assert.equal(result.isError, true, `should be refused: ${textOf(result).slice(0, 300)}`);
+	const [, total, limit] = textOf(result).match(REFUSAL) ?? assert.fail(`not the approved refusal: ${textOf(result).slice(0, 300)}`);
+	return { total: count(total), limit: count(limit) };
 }
 
 const assertOutline = (result, label) => {
-	assert.equal(result.isError, false, `${label}: ${textOf(result)}`);
+	assert.equal(result.isError, false, `${label}: ${textOf(result).slice(0, 300)}`);
 	assert.match(textOf(result), /^\d+ entries shown/, `${label}: the outline itself should reach the model`);
 };
 
-test("an outline that would bring the context to the limit is refused with the numbers and the way around it", () => {
-	const result = outlineResult(950_000);
-	assert.equal(result.isError, true, `the outline should be refused: ${textOf(result).slice(0, 300)}`);
-	const text = textOf(result);
-	assert.doesNotMatch(text, /entries shown/, "a refusal must not carry the outline");
-	assert.doesNotMatch(text, /compaction point/, "on a 1,000,000-token window with Pi's default reserve, the 90% limit binds, not compaction");
-	const total = wouldBring(result);
-	assert.ok(total > 950_000 && total < 960_000, `the total should be the meter plus the outline: ${text}`);
-	for (const fact of [/of the model's 1,000,000-token window/, /the 90% limit/, /selfEditContext\.outlineGuardPercent/, /Your context is 95\d,\d{3} tokens by Pi's usage meter, and this outline is ~[1-9]\d* est\. tokens/, /Code Mode/, /tools\.write/, /tools\.context_outline\(\{\}\)/, /subagents/]) {
-		assert.match(text, fact, `refusal: ${text}`);
-	}
+/** The outline's size as Pi's meter counts a tool result, from one that passes, and a provider count half an outline under the 90% limit. */
+function halfAnOutlineUnder(prompt) {
+	const passing = outlineResult(800_000, {}, {}, prompt);
+	assertOutline(passing, "the calibration run");
+	const outlineTokens = Math.ceil(textOf(passing).length / 4);
+	// The meter adds a few tokens for the reply; half the outline's size leaves room for them on both sides of the 900,000 limit.
+	return { outlineTokens, promptTokens: 900_000 - Math.floor(outlineTokens / 2) };
+}
+
+test("an outline that would bring the context to the limit is refused with the approved text, the total and the limit", () => {
+	const { total, limit } = refusal(outlineResult(950_000));
+	assert.ok(total > 950_000 && total < 960_000, `the total should be the meter plus the outline: ${total}`);
+	assert.equal(limit, 900_000, "on a 1,000,000-token window with Pi's default reserve, the 90% limit binds");
 });
 
 test("an outline exactly at the limit is refused, and one token under it is not", () => {
 	// Calibrate: the refusal at 950,000 gives what the outline and the reply add on top of the provider's count.
-	const added = wouldBring(outlineResult(950_000)) - 950_000;
+	const added = refusal(outlineResult(950_000)).total - 950_000;
 	const settings = { selfEditContext: { outlineGuardPercent: 95 } };
-	const atLimit = outlineResult(950_000 - added, settings);
-	assert.equal(wouldBring(atLimit), 950_000, `the calibration should land exactly on the limit: ${textOf(atLimit)}`);
-	assert.equal(atLimit.isError, true);
+	assert.deepEqual(refusal(outlineResult(950_000 - added, settings)), { total: 950_000, limit: 950_000 }, "the calibration should land exactly on the limit");
 	assertOutline(outlineResult(950_000 - added - 1, settings), "one token under the limit");
 });
 
 test("the outline's own size counts: under the limit by the meter alone, it is refused when the outline brings it there", () => {
-	// Calibrate without the guard: a passing outline at 800.0k has the same text length as one at 899.9k, and Pi counts ~4 characters per token.
-	const passing = outlineResult(800_000);
-	assertOutline(passing, "the calibration run");
-	const outlineTokens = Math.ceil(textOf(passing).length / 4);
+	const { outlineTokens, promptTokens } = halfAnOutlineUnder();
 	assert.ok(outlineTokens > 40, `the outline should be large enough to decide the case: ~${outlineTokens}`);
-	// The meter adds a few tokens for the reply; half the outline's size leaves room for them on both sides of the 900,000 limit.
-	const refused = outlineResult(900_000 - Math.floor(outlineTokens / 2));
-	assert.equal(refused.isError, true, `the outline should tip the context over: ${textOf(refused).slice(0, 300)}`);
-	const [, meter, estimate] = textOf(refused).match(/Your context is ([\d,]+) tokens by Pi's usage meter, and this outline is ~([\d,]+) est\. tokens/);
-	const [meterTokens, estimateTokens] = [meter, estimate].map((count) => Number(count.replaceAll(",", "")));
-	assert.ok(meterTokens < 900_000, `the meter alone should be under the limit: ${meterTokens}`);
-	assert.equal(estimateTokens, outlineTokens, "the refusal should count the outline as Pi counts a tool result");
-	assert.equal(wouldBring(refused), meterTokens + estimateTokens);
+	const { total } = refusal(outlineResult(promptTokens));
+	const meter = total - outlineTokens;
+	assert.ok(meter < 900_000, `the meter alone should be under the limit: ${meter}`);
+	assert.ok(meter >= promptTokens && meter < promptTokens + 50, `the total should be the provider's count, a few tokens for the reply and the outline: ${total}`);
 });
 
 // A 200,000-token window with a 64,000-token reserve: Pi compacts past 136,000, below 90% of the window (180,000).
 const SMALL_WINDOW = { SCRIPTED_MODEL_CONTEXT_WINDOW: "200000" };
 const BIG_RESERVE = { compaction: { reserveTokens: 64_000 } };
 
-test("when Pi's compaction point comes before the percent, the outline that crosses it is refused and the refusal names it", () => {
-	const refused = outlineResult(140_000, BIG_RESERVE, SMALL_WINDOW);
-	assert.equal(refused.isError, true, `140,000 is past the 136,000 compaction point: ${textOf(refused).slice(0, 300)}`);
-	assert.match(textOf(refused), /Pi's auto-compaction point, 136,000 tokens \(the window minus compaction\.reserveTokens, 64,000\), before the 90% limit/, textOf(refused));
+test("when Pi's compaction point comes before the percent, the outline that crosses it is refused and the refusal names it as the limit", () => {
+	assert.equal(refusal(outlineResult(140_000, BIG_RESERVE, SMALL_WINDOW)).limit, 136_000);
 	assertOutline(outlineResult(120_000, BIG_RESERVE, SMALL_WINDOW), "under the compaction point");
 });
 
 test("the compaction point follows Pi's own compaction settings: a model override, and none when compaction is off", () => {
 	const override = { compaction: { reserveTokens: 16_384, modelOverrides: { "scripted/agent": { reserveTokens: 64_000 } } } };
-	assert.equal(outlineResult(140_000, override, SMALL_WINDOW).isError, true, "the model's override reserve should bind");
+	assert.equal(refusal(outlineResult(140_000, override, SMALL_WINDOW)).limit, 136_000, "the model's override reserve should bind");
 	assertOutline(outlineResult(140_000, { compaction: { enabled: false, reserveTokens: 64_000 } }, SMALL_WINDOW), "with compaction off, only the 90% limit");
 });
 
@@ -84,18 +83,25 @@ test("well under the default limit, the outline is returned as before", () => {
 });
 
 test("the person's setting moves the limit", () => {
-	const settings = { selfEditContext: { outlineGuardPercent: 97 } };
-	assertOutline(outlineResult(950_000, settings), "under a 97% limit");
-	const refused = outlineResult(500_000, { selfEditContext: { outlineGuardPercent: 40 } });
-	assert.equal(refused.isError, true, `a 40% limit should refuse at 50%: ${textOf(refused).slice(0, 300)}`);
-	assert.match(textOf(refused), /the 40% limit/);
+	assertOutline(outlineResult(950_000, { selfEditContext: { outlineGuardPercent: 97 } }), "under a 97% limit");
+	assert.equal(refusal(outlineResult(500_000, { selfEditContext: { outlineGuardPercent: 40 } })).limit, 400_000);
 });
 
-test("an outline a Code Mode script asks for is a value, not context, so it is not refused", () => {
-	const { contextAfterEdit } = runAgent("outline-guard-codemode", "ORIGINAL-REQUEST: anything", { SCRIPTED_MODEL_PROMPT_TOKENS: "950000" }, { args: ["-e", "builtin:codemode", "--tools", "+codemode"] });
-	assert.equal(results(contextAfterEdit, "context_outline").at(-1).isError, true, "the direct call in the same message should be refused");
-	const script = textOf(results(contextAfterEdit, "codemode").at(-1));
-	assert.match(script, /NESTED-OUTLINE: \d+ entries shown/, `the script should get the outline: ${script}`);
+test("an outline a Code Mode script only holds as a value is not refused, where the same outline asked for directly is", () => {
+	const { outlineTokens, promptTokens } = halfAnOutlineUnder(LONG_PROMPT);
+	refusal(outlineResult(promptTokens, {}, {}, LONG_PROMPT));
+	const script = lastResult("outline-guard-codemode-value", "codemode", promptTokens, { prompt: LONG_PROMPT, args: CODEMODE });
+	assert.equal(script.isError, false, textOf(script).slice(0, 300));
+	const length = Number(textOf(script).match(/VALUE-ONLY: (\d+)/)?.[1]);
+	assert.ok(Math.ceil(length / 4) >= outlineTokens - 5, `the script should hold the whole outline: ${textOf(script)}`);
+});
+
+test("a Code Mode script that prints an outline is refused when its output would bring the context to the limit", () => {
+	const { promptTokens } = halfAnOutlineUnder(LONG_PROMPT);
+	refusal(lastResult("outline-guard-codemode-print", "codemode", promptTokens, { prompt: LONG_PROMPT, args: CODEMODE }));
+	const under = lastResult("outline-guard-codemode-print", "codemode", 800_000, { prompt: LONG_PROMPT, args: CODEMODE });
+	assert.equal(under.isError, false, textOf(under).slice(0, 300));
+	assert.match(textOf(under), /\d+ entries shown/, "under the limit, the printed outline should reach the model");
 });
 
 test("a malformed setting refuses every outline and names the setting to fix", () => {
