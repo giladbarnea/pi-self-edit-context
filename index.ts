@@ -345,6 +345,14 @@ function formatCount(tokens: number): string {
 	return tokens.toLocaleString("en-US");
 }
 
+/** Outline lines at least this long identify a printed outline; shorter ones, such as a bare bullet, could match by chance. */
+const PRINTED_LINE_CHARACTERS = 32;
+
+/** Whether an output prints any line of these outlines, so a partial print counts. @example printsOutline("x\n- a1b2c3d4 user, 12-11 01:00, ~5 est.: hi\n", ["- a1b2c3d4 user, 12-11 01:00, ~5 est.: hi"]) === true */
+function printsOutline(output: string, outlines: string[]): boolean {
+	return outlines.some((outline) => outline.split("\n").some((line) => line.trim().length >= PRINTED_LINE_CHARACTERS && output.includes(line.trim())));
+}
+
 /**
  * Why a result carrying an outline into the model's context is refused, or undefined when it fits: the meter plus the result,
  * counted as Pi's meter counts a tool result, must stay under the lower of the person's percent and Pi's auto-compaction
@@ -1062,11 +1070,16 @@ export default function selfEditContext(pi: ExtensionAPI): void {
 		if (tool) Object.assign(request as object, { renderers: tool });
 	});
 	// A call another tool made, such as a Code Mode script's, returns its outline to that tool, not to the model's context.
-	// That tool's own result carries the outline into the context only if it prints it, so it is measured like an outline.
-	const callersOfOutlines = new Set<string>();
+	// That tool's own result carries the outline into the context only if it prints some of it, and then it is measured like an outline.
+	const outlinesByCaller = new Map<string, string[]>();
 	pi.on("tool_result", (event, ctx) => {
-		if (event.toolName === OUTLINE_TOOL && event.parentToolCallId !== undefined) return void callersOfOutlines.add(event.parentToolCallId);
-		if (event.toolName !== OUTLINE_TOOL && !callersOfOutlines.delete(event.toolCallId)) return;
+		if (event.toolName === OUTLINE_TOOL && event.parentToolCallId !== undefined) {
+			outlinesByCaller.set(event.parentToolCallId, [...(outlinesByCaller.get(event.parentToolCallId) ?? []), textOf(event.content)]);
+			return;
+		}
+		const nested = outlinesByCaller.get(event.toolCallId) ?? [];
+		outlinesByCaller.delete(event.toolCallId);
+		if (event.toolName !== OUTLINE_TOOL && !printsOutline(textOf(event.content), nested)) return;
 		const usage = ctx.getContextUsage();
 		if (usage?.tokens == null) return;
 		const resultTokens = estimateTokens({ role: "toolResult", content: event.content } as Parameters<typeof estimateTokens>[0]);

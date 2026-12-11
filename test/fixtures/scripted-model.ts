@@ -667,6 +667,20 @@ const scripts: Record<string, ScriptStep[]> = {
 		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'console.log(await tools.context_outline({}));\nreturn "PRINTED";' })),
 		record,
 	],
+	// The advised workflow: the outline goes to a file and only a word is printed.
+	"outline-guard-codemode-write": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'await tools.write({ path: "outline.txt", content: await tools.context_outline({}) });\nreturn "WROTE";' })),
+		record,
+	],
+	"outline-guard-codemode-partial": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'const outline = await tools.context_outline({});\nreturn outline.split("\\n")[0];' })),
+		record,
+	],
+	// Results that carry no outline: a read and a script that never asks for one.
+	"outline-guard-other-results": [
+		() => fauxAssistantMessage([readNull(), fauxToolCall("codemode", { code: 'return "PLAIN";' })]),
+		record,
+	],
 };
 
 /** The faux provider estimates usage from characters; a script can instead report a fixed provider count, as a real provider would. */

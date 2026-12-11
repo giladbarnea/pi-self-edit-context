@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runAgent } from "./fixtures/run-agent.mjs";
 
@@ -102,6 +104,29 @@ test("a Code Mode script that prints an outline is refused when its output would
 	const under = lastResult("outline-guard-codemode-print", "codemode", 800_000, { prompt: LONG_PROMPT, args: CODEMODE });
 	assert.equal(under.isError, false, textOf(under).slice(0, 300));
 	assert.match(textOf(under), /\d+ entries shown/, "under the limit, the printed outline should reach the model");
+});
+
+test("past the limit, the advised workflow passes: a script writes the outline to a file and prints only a word", () => {
+	const { contextAfterEdit, sessionFile } = runAgent("outline-guard-codemode-write", "ORIGINAL-REQUEST: anything", { SCRIPTED_MODEL_PROMPT_TOKENS: "950000" }, { args: CODEMODE });
+	const script = results(contextAfterEdit, "codemode").at(-1);
+	assert.equal(script.isError, false, textOf(script).slice(0, 300));
+	assert.match(textOf(script), /WROTE/);
+	const file = join(dirname(sessionFile), "outline.txt");
+	assert.ok(existsSync(file), "the script should have written the outline");
+	assert.match(readFileSync(file, "utf8"), /^\d+ entries shown/);
+});
+
+test("past the limit, a script that prints part of an outline is refused", () => {
+	refusal(lastResult("outline-guard-codemode-partial", "codemode", 950_000, { args: CODEMODE }));
+});
+
+test("past the limit, results that carry no outline pass: a read, and a script that never asks for one", () => {
+	const { contextAfterEdit } = runAgent("outline-guard-other-results", "ORIGINAL-REQUEST: anything", { SCRIPTED_MODEL_PROMPT_TOKENS: "950000" }, { args: CODEMODE });
+	for (const toolName of ["read", "codemode"]) {
+		const result = results(contextAfterEdit, toolName).at(-1);
+		assert.equal(result.isError, false, `${toolName}: ${textOf(result).slice(0, 300)}`);
+	}
+	assert.match(textOf(results(contextAfterEdit, "codemode").at(-1)), /PLAIN/);
 });
 
 test("a malformed setting refuses every outline and names the setting to fix", () => {
