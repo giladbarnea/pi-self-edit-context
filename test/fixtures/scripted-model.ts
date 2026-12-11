@@ -756,7 +756,8 @@ export default function (pi: ExtensionAPI): void {
 	}
 	// A script can pose as another provider's model, "provider/api/id", to be the same model as stored assistant messages.
 	const [provider, api, modelId] = (process.env.SCRIPTED_MODEL_IDENTITY ?? "scripted/scripted/agent").split("/");
-	const faux = fauxProvider({ provider, api, models: [{ id: modelId, contextWindow: 1_000_000 }] });
+	const contextWindow = Number(process.env.SCRIPTED_MODEL_CONTEXT_WINDOW ?? 1_000_000);
+	const faux = fauxProvider({ provider, api, models: [{ id: modelId, contextWindow }] });
 	faux.setResponses(scripts[scriptName].map((step) => (context: any) => step(context.messages, context)));
 	pi.registerProvider(faux.provider);
 }

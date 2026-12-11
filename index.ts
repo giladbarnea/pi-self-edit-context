@@ -9,6 +9,7 @@ import {
 	type SessionEntry,
 	SessionManager,
 	type SessionProjection,
+	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { editTable, outlineTable, readTable, statsRenderers } from "./render.ts";
 
@@ -346,17 +347,23 @@ function formatCount(tokens: number): string {
 
 /**
  * Why an outline the model would see is refused, or undefined when it fits: the meter plus the outline, counted as Pi's
- * meter counts a tool result, must stay under the limit. A malformed setting refuses every outline until the person fixes it.
+ * meter counts a tool result, must stay under the lower of the person's percent and Pi's auto-compaction point, the window
+ * minus its reserve. A malformed setting refuses every outline until the person fixes it.
  */
-function outlineRefusal(usage: { tokens: number; contextWindow: number }, outlineTokens: number, setting: unknown, input: Record<string, unknown>): string | undefined {
+function outlineRefusal(usage: { tokens: number; contextWindow: number }, outlineTokens: number, setting: unknown, compaction: { enabled: boolean; reserveTokens: number }, input: Record<string, unknown>): string | undefined {
 	const percent = setting ?? DEFAULT_GUARD_PERCENT;
 	if (typeof percent !== "number" || !(percent > 0 && percent <= 100)) {
 		return `${GUARD_SETTING} in Pi's settings must be a number above 0 and at most 100, not ${JSON.stringify(setting)}. Ask the user to fix it; until then every outline is refused.`;
 	}
 	const total = usage.tokens + outlineTokens;
-	if (total * 100 < percent * usage.contextWindow) return undefined;
+	const compactionPoint = compaction.enabled ? usage.contextWindow - compaction.reserveTokens : Infinity;
+	if (total * 100 < percent * usage.contextWindow && total < compactionPoint) return undefined;
+	const percentLimit = `the ${percent}% limit (${GUARD_SETTING} in Pi's settings, which the user sets; default ${DEFAULT_GUARD_PERCENT})`;
+	const limit = compactionPoint * 100 < percent * usage.contextWindow
+		? `Pi's auto-compaction point, ${formatCount(compactionPoint)} tokens (the window minus compaction.reserveTokens, ${formatCount(compaction.reserveTokens)}), before ${percentLimit}`
+		: percentLimit;
 	return [
-		`Outline refused: adding it would bring your context to ${formatCount(total)} tokens, ${((total / usage.contextWindow) * 100).toFixed(1)}% of the model's ${formatCount(usage.contextWindow)}-token window, which reaches the ${percent}% limit (${GUARD_SETTING} in Pi's settings, which the user sets; default ${DEFAULT_GUARD_PERCENT}).`,
+		`Outline refused: adding it would bring your context to ${formatCount(total)} tokens, ${((total / usage.contextWindow) * 100).toFixed(1)}% of the model's ${formatCount(usage.contextWindow)}-token window, which reaches ${limit}.`,
 		`Your context is ${formatCount(usage.tokens)} tokens by Pi's usage meter, and this outline is ~${formatCount(outlineTokens)} est. tokens.`,
 		`Instead, write the outline to a file from Code Mode without printing it: \`await tools.write({ path: "<file>", content: await tools.context_outline(${JSON.stringify(input)}) })\`.`,
 		"Then work with that file through subagents that read it and report back only what you need, rather than reading it yourself.",
@@ -1069,7 +1076,9 @@ export default function selfEditContext(pi: ExtensionAPI): void {
 		if (usage?.tokens == null) return;
 		const outlineTokens = estimateTokens({ role: "toolResult", content: event.content } as Parameters<typeof estimateTokens>[0]);
 		const setting = (pi.getSettings() as { selfEditContext?: { outlineGuardPercent?: unknown } }).selfEditContext?.outlineGuardPercent;
-		const refusal = outlineRefusal({ tokens: usage.tokens, contextWindow: usage.contextWindow }, outlineTokens, setting, event.input);
+		// Pi's own resolver over Pi's merged settings: model override, then the setting, then Pi's default.
+		const compaction = SettingsManager.inMemory(pi.getSettings()).getCompactionSettings(ctx.model);
+		const refusal = outlineRefusal({ tokens: usage.tokens, contextWindow: usage.contextWindow }, outlineTokens, setting, compaction, event.input);
 		if (refusal) return { content: [{ type: "text" as const, text: refusal }], isError: true };
 	});
 	pi.on("turn_end", (event, ctx) => {

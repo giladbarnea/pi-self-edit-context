@@ -6,8 +6,8 @@ import { runAgent } from "./fixtures/run-agent.mjs";
 const textOf = (message) => message.content.map((block) => block.text ?? "").join("");
 const results = (context, toolName) => context.filter((message) => message.role === "toolResult" && message.toolName === toolName);
 
-function outlineResult(promptTokens, settings = {}) {
-	const { contextAfterEdit } = runAgent("outline-guard", "ORIGINAL-REQUEST: anything", { SCRIPTED_MODEL_PROMPT_TOKENS: String(promptTokens) }, { settings });
+function outlineResult(promptTokens, settings = {}, environment = {}) {
+	const { contextAfterEdit } = runAgent("outline-guard", "ORIGINAL-REQUEST: anything", { SCRIPTED_MODEL_PROMPT_TOKENS: String(promptTokens), ...environment }, { settings });
 	return results(contextAfterEdit, "context_outline").at(-1);
 }
 
@@ -28,6 +28,7 @@ test("an outline that would bring the context to the limit is refused with the n
 	assert.equal(result.isError, true, `the outline should be refused: ${textOf(result).slice(0, 300)}`);
 	const text = textOf(result);
 	assert.doesNotMatch(text, /entries shown/, "a refusal must not carry the outline");
+	assert.doesNotMatch(text, /compaction point/, "on a 1,000,000-token window with Pi's default reserve, the 90% limit binds, not compaction");
 	const total = wouldBring(result);
 	assert.ok(total > 950_000 && total < 960_000, `the total should be the meter plus the outline: ${text}`);
 	for (const fact of [/of the model's 1,000,000-token window/, /the 90% limit/, /selfEditContext\.outlineGuardPercent/, /Your context is 95\d,\d{3} tokens by Pi's usage meter, and this outline is ~[1-9]\d* est\. tokens/, /Code Mode/, /tools\.write/, /tools\.context_outline\(\{\}\)/, /subagents/]) {
@@ -59,6 +60,23 @@ test("the outline's own size counts: under the limit by the meter alone, it is r
 	assert.ok(meterTokens < 900_000, `the meter alone should be under the limit: ${meterTokens}`);
 	assert.equal(estimateTokens, outlineTokens, "the refusal should count the outline as Pi counts a tool result");
 	assert.equal(wouldBring(refused), meterTokens + estimateTokens);
+});
+
+// A 200,000-token window with a 64,000-token reserve: Pi compacts past 136,000, below 90% of the window (180,000).
+const SMALL_WINDOW = { SCRIPTED_MODEL_CONTEXT_WINDOW: "200000" };
+const BIG_RESERVE = { compaction: { reserveTokens: 64_000 } };
+
+test("when Pi's compaction point comes before the percent, the outline that crosses it is refused and the refusal names it", () => {
+	const refused = outlineResult(140_000, BIG_RESERVE, SMALL_WINDOW);
+	assert.equal(refused.isError, true, `140,000 is past the 136,000 compaction point: ${textOf(refused).slice(0, 300)}`);
+	assert.match(textOf(refused), /Pi's auto-compaction point, 136,000 tokens \(the window minus compaction\.reserveTokens, 64,000\), before the 90% limit/, textOf(refused));
+	assertOutline(outlineResult(120_000, BIG_RESERVE, SMALL_WINDOW), "under the compaction point");
+});
+
+test("the compaction point follows Pi's own compaction settings: a model override, and none when compaction is off", () => {
+	const override = { compaction: { reserveTokens: 16_384, modelOverrides: { "scripted/agent": { reserveTokens: 64_000 } } } };
+	assert.equal(outlineResult(140_000, override, SMALL_WINDOW).isError, true, "the model's override reserve should bind");
+	assertOutline(outlineResult(140_000, { compaction: { enabled: false, reserveTokens: 64_000 } }, SMALL_WINDOW), "with compaction off, only the 90% limit");
 });
 
 test("well under the default limit, the outline is returned as before", () => {
