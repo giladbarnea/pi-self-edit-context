@@ -30,7 +30,7 @@ test("an outline that would bring the context to the limit is refused with the n
 	assert.doesNotMatch(text, /entries shown/, "a refusal must not carry the outline");
 	const total = wouldBring(result);
 	assert.ok(total > 950_000 && total < 960_000, `the total should be the meter plus the outline: ${text}`);
-	for (const fact of [/of the model's 1,000,000-token window/, /the 90% limit/, /selfEditContext\.outlineGuardPercent/, /Your context is 95\d,\d{3} tokens by Pi's usage meter, and this outline is ~\d+ est\. tokens/, /Code Mode/, /tools\.write/, /tools\.context_outline\(\{\}\)/, /subagents/]) {
+	for (const fact of [/of the model's 1,000,000-token window/, /the 90% limit/, /selfEditContext\.outlineGuardPercent/, /Your context is 95\d,\d{3} tokens by Pi's usage meter, and this outline is ~[1-9]\d* est\. tokens/, /Code Mode/, /tools\.write/, /tools\.context_outline\(\{\}\)/, /subagents/]) {
 		assert.match(text, fact, `refusal: ${text}`);
 	}
 });
@@ -43,6 +43,22 @@ test("an outline exactly at the limit is refused, and one token under it is not"
 	assert.equal(wouldBring(atLimit), 950_000, `the calibration should land exactly on the limit: ${textOf(atLimit)}`);
 	assert.equal(atLimit.isError, true);
 	assertOutline(outlineResult(950_000 - added - 1, settings), "one token under the limit");
+});
+
+test("the outline's own size counts: under the limit by the meter alone, it is refused when the outline brings it there", () => {
+	// Calibrate without the guard: a passing outline at 800.0k has the same text length as one at 899.9k, and Pi counts ~4 characters per token.
+	const passing = outlineResult(800_000);
+	assertOutline(passing, "the calibration run");
+	const outlineTokens = Math.ceil(textOf(passing).length / 4);
+	assert.ok(outlineTokens > 40, `the outline should be large enough to decide the case: ~${outlineTokens}`);
+	// The meter adds a few tokens for the reply; half the outline's size leaves room for them on both sides of the 900,000 limit.
+	const refused = outlineResult(900_000 - Math.floor(outlineTokens / 2));
+	assert.equal(refused.isError, true, `the outline should tip the context over: ${textOf(refused).slice(0, 300)}`);
+	const [, meter, estimate] = textOf(refused).match(/Your context is ([\d,]+) tokens by Pi's usage meter, and this outline is ~([\d,]+) est\. tokens/);
+	const [meterTokens, estimateTokens] = [meter, estimate].map((count) => Number(count.replaceAll(",", "")));
+	assert.ok(meterTokens < 900_000, `the meter alone should be under the limit: ${meterTokens}`);
+	assert.equal(estimateTokens, outlineTokens, "the refusal should count the outline as Pi counts a tool result");
+	assert.equal(wouldBring(refused), meterTokens + estimateTokens);
 });
 
 test("well under the default limit, the outline is returned as before", () => {
