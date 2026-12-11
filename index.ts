@@ -9,6 +9,7 @@ import {
 	type SessionEntry,
 	SessionManager,
 	type SessionProjection,
+	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { editTable, outlineTable, readTable, statsRenderers } from "./render.ts";
 
@@ -333,6 +334,40 @@ function meterReading(usage: ContextUsage): string {
 /** @example meterLine({ tokens: 504480 }) === "Context: 504.5k tokens by Pi's usage meter." */
 function meterLine(usage: ContextUsage): string {
 	return `Context: ${meterReading(usage)}.`;
+}
+
+/** The person's limit in Pi's settings: the share of the model's window an outline may not bring the context to. */
+const GUARD_SETTING = "selfEditContext.outlineGuardPercent";
+const DEFAULT_GUARD_PERCENT = 90;
+
+/** @example formatCount(950312) === "950,312" */
+function formatCount(tokens: number): string {
+	return tokens.toLocaleString("en-US");
+}
+
+/** Outline lines at least this long identify a printed outline; shorter ones, such as a bare bullet, could match by chance. */
+const PRINTED_LINE_CHARACTERS = 32;
+
+/** Whether an output prints any line of these outlines, so a partial print counts. @example printsOutline("x\n- a1b2c3d4 user, 12-11 01:00, ~5 est.: hi\n", ["- a1b2c3d4 user, 12-11 01:00, ~5 est.: hi"]) === true */
+function printsOutline(output: string, outlines: string[]): boolean {
+	return outlines.some((outline) => outline.split("\n").some((line) => line.trim().length >= PRINTED_LINE_CHARACTERS && output.includes(line.trim())));
+}
+
+/**
+ * Why a result carrying an outline into the model's context is refused, or undefined when it fits: the meter plus the result,
+ * counted as Pi's meter counts a tool result, must stay under the lower of the person's percent and Pi's auto-compaction
+ * point, the window minus its reserve. A malformed setting refuses every such result until the person fixes it.
+ */
+function outlineRefusal(usage: { tokens: number; contextWindow: number }, resultTokens: number, setting: unknown, compaction: { enabled: boolean; reserveTokens: number }): string | undefined {
+	const percent = setting ?? DEFAULT_GUARD_PERCENT;
+	if (typeof percent !== "number" || !(percent > 0 && percent <= 100)) {
+		return `${GUARD_SETTING} in Pi's settings must be a number above 0 and at most 100, not ${JSON.stringify(setting)}. Ask the user to fix it; until then every outline is refused.`;
+	}
+	const total = usage.tokens + resultTokens;
+	const compactionPoint = compaction.enabled ? usage.contextWindow - compaction.reserveTokens : Infinity;
+	if (total * 100 < percent * usage.contextWindow && total < compactionPoint) return undefined;
+	const limit = Math.min(Math.ceil((percent * usage.contextWindow) / 100), compactionPoint);
+	return `Outline refused: it would bring your context to ${formatCount(total)} tokens, past the ${formatCount(limit)} limit. Write it to a file from Code Mode without printing it, and have subagents read the file for you.`;
 }
 
 const ESTIMATE_NOTE = "Sizes below are estimates at ~4 characters per token; use them to compare entries, not as real counts.";
@@ -1033,6 +1068,26 @@ export default function selfEditContext(pi: ExtensionAPI): void {
 	pi.events.on("pi-tool-renderers:lookup", (request) => {
 		const tool = tools.get((request as { toolName: string }).toolName);
 		if (tool) Object.assign(request as object, { renderers: tool });
+	});
+	// A call another tool made, such as a Code Mode script's, returns its outline to that tool, not to the model's context.
+	// That tool's own result carries the outline into the context only if it prints some of it, and then it is measured like an outline.
+	const outlinesByCaller = new Map<string, string[]>();
+	pi.on("tool_result", (event, ctx) => {
+		if (event.toolName === OUTLINE_TOOL && event.parentToolCallId !== undefined) {
+			outlinesByCaller.set(event.parentToolCallId, [...(outlinesByCaller.get(event.parentToolCallId) ?? []), textOf(event.content)]);
+			return;
+		}
+		const nested = outlinesByCaller.get(event.toolCallId) ?? [];
+		outlinesByCaller.delete(event.toolCallId);
+		if (event.toolName !== OUTLINE_TOOL && !printsOutline(textOf(event.content), nested)) return;
+		const usage = ctx.getContextUsage();
+		if (usage?.tokens == null) return;
+		const resultTokens = estimateTokens({ role: "toolResult", content: event.content } as Parameters<typeof estimateTokens>[0]);
+		const setting = (pi.getSettings() as { selfEditContext?: { outlineGuardPercent?: unknown } }).selfEditContext?.outlineGuardPercent;
+		// Pi's own resolver over Pi's merged settings: model override, then the setting, then Pi's default.
+		const compaction = SettingsManager.inMemory(pi.getSettings()).getCompactionSettings(ctx.model);
+		const refusal = outlineRefusal({ tokens: usage.tokens, contextWindow: usage.contextWindow }, resultTokens, setting, compaction);
+		if (refusal) return { content: [{ type: "text" as const, text: refusal }], isError: true };
 	});
 	pi.on("turn_end", (event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();

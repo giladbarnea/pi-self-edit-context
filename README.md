@@ -58,6 +58,8 @@ Not a way to erase secrets: the session file still holds them.
 
 Add `dryRun: true` to preview; `{apply: planId}` commits that plan. Each result renders in the transcript as a compact table.
 
+An outline that would bring the context to 90% of the model's window, or to Pi's auto-compaction point if that comes first, is refused, with the numbers and a way to work with it from a file instead. An outline a Code Mode script asks for enters the context only if the script prints it, so the script's output is measured the same way. Change the limit in Pi's `settings.json`, global or project: `{"selfEditContext": {"outlineGuardPercent": 95}}`. A change applies after `/reload` or a restart.
+
 ---
 
 ## A skill for what to keep

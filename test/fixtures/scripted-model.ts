@@ -657,6 +657,30 @@ const scripts: Record<string, ScriptStep[]> = {
 		},
 		record,
 	],
+	"outline-guard": [() => fauxAssistantMessage(fauxToolCall("context_outline", {})), record],
+	// A Code Mode script that only holds the outline as a value, and one that prints it into its output.
+	"outline-guard-codemode-value": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'const outline = await tools.context_outline({});\nreturn "VALUE-ONLY: " + outline.length;' })),
+		record,
+	],
+	"outline-guard-codemode-print": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'console.log(await tools.context_outline({}));\nreturn "PRINTED";' })),
+		record,
+	],
+	// The advised workflow: the outline goes to a file and only a word is printed.
+	"outline-guard-codemode-write": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'await tools.write({ path: "outline.txt", content: await tools.context_outline({}) });\nreturn "WROTE";' })),
+		record,
+	],
+	"outline-guard-codemode-partial": [
+		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'const outline = await tools.context_outline({});\nreturn outline.split("\\n")[0];' })),
+		record,
+	],
+	// Results that carry no outline: a read and a script that never asks for one.
+	"outline-guard-other-results": [
+		() => fauxAssistantMessage([readNull(), fauxToolCall("codemode", { code: 'return "PLAIN";' })]),
+		record,
+	],
 };
 
 /** The faux provider estimates usage from characters; a script can instead report a fixed provider count, as a real provider would. */
@@ -747,7 +771,8 @@ export default function (pi: ExtensionAPI): void {
 	}
 	// A script can pose as another provider's model, "provider/api/id", to be the same model as stored assistant messages.
 	const [provider, api, modelId] = (process.env.SCRIPTED_MODEL_IDENTITY ?? "scripted/scripted/agent").split("/");
-	const faux = fauxProvider({ provider, api, models: [{ id: modelId, contextWindow: 1_000_000 }] });
+	const contextWindow = Number(process.env.SCRIPTED_MODEL_CONTEXT_WINDOW ?? 1_000_000);
+	const faux = fauxProvider({ provider, api, models: [{ id: modelId, contextWindow }] });
 	faux.setResponses(scripts[scriptName].map((step) => (context: any) => step(context.messages, context)));
 	pi.registerProvider(faux.provider);
 }
