@@ -2,7 +2,6 @@ import { type AssistantMessage, type Model, Type } from "@earendil-works/pi-ai";
 import {
 	defineTool,
 	estimateTokens,
-	type ContextEditableContent,
 	type ContextEditEntry,
 	type ExtensionAPI,
 	type ReadonlySessionManager,
@@ -12,24 +11,15 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { editTable, outlineTable, readTable, statsRenderers } from "./render.ts";
+import {
+	asBlocks, blockIdsOf, compileOperations, isEditable, operationLabel, originalContent, pairResults, rangesOf,
+	replayedOf, systemOrderProblems, validateProjection, visibleEntries,
+	type Block, type ContextEdit, type Draft, type Operation, type ProjectedEntry,
+} from "./compile.ts";
 
-type ContextEdit = { type: "context_edit"; targetId: string; replacement: ContextEditEntry["replacement"] };
-/** A fold's bead: the entry holding its note, and the range it folds, first and last entry IDs. */
-type Range = { holder: string; from: string; to: string };
-/** What an edit_context batch hands Pi at the turn boundary: context edits, then a custom entry for each new range. */
-type Draft = ContextEdit | { type: "custom"; customType: typeof RANGE_ENTRY; data: Range };
-type ProjectedEntry = SessionProjection["entries"][number];
-type Block = any;
 /** The session's current model, which decides what Pi sends; undefined when none is selected. */
 type CurrentModel = Model<string> | undefined;
-type Operation =
-	| { id: string; replacement: string | null }
-	| { fold: string; note: string }
-	| { dropThinking: { before: string; except?: string[] } }
-	| { restore: string }
-	| { foldRange: { from: string; to: string; note: string } };
 
-const USER_ROLES = new Set(["user", "custom", "bashExecution", "branchSummary", "compactionSummary"]);
 const PREVIEW_CHARACTERS = 200;
 const USER_TEXT_LIMIT = 4000;
 const USER_SAMPLE_WEIGHTS = [3, 2, 1, 2, 3] as const;
@@ -38,21 +28,12 @@ const OUTLINE_TOOL = "context_outline";
 const READ_TOOL = "context_read";
 /** The first line of a context_read page: its message, inclusive character range and total. */
 const READ_HEADER = /^Message (\S+) — characters (\d+)–(\d+) of \d+/;
-const BLOCK_KIND_LETTERS: Record<string, string> = { thinking: "t", text: "x", toolCall: "c" };
-/** What an entry holds when edits remove every block in it, since Pi cannot send an empty message. */
-const EMPTIED_TEXT = "[content removed]";
-/** The custom entry type that stores ranges in the session, so restoring a note holder can bring back its range after a reload. */
-const RANGE_ENTRY = "self-edit-context.range";
 
 /** Drafts queued this turn. Pi persists them at the turn boundary, before the next request. */
 const pendingDraftsBySession = new Map<string, Draft[]>();
 /** Dry-run plans the agent can apply by ID without resending them. They live in memory, so a reload clears them. */
-const plansById = new Map<string, { sessionId: string; drafts: Draft[]; breakdown: string; outlineNote: string }>();
+const plansById = new Map<string, { sessionId: string; drafts: Draft[]; breakdown: string; outlineNote: string; effects: string[] }>();
 let planCount = 0;
-
-function isEditable(entry: SessionEntry): boolean {
-	return entry.type === "custom_message" || (entry.type === "message" && ["user", "assistant", "toolResult"].includes(entry.message.role));
-}
 
 function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
@@ -109,56 +90,8 @@ function entryTokens({ messages }: ProjectedEntry, model: CurrentModel): number 
 	}, 0);
 }
 
-function visibleEntries(projection: SessionProjection): ProjectedEntry[] {
-	return projection.entries.filter(({ messages }) => messages.length > 0);
-}
-
 function totalTokens(projection: SessionProjection, model: CurrentModel): number {
 	return visibleEntries(projection).reduce((total, entry) => total + entryTokens(entry, model), 0);
-}
-
-/** Number each kind within an entry: t for thinking, x for text, c for calls. @example positionalBlockIds("e1", [{ type: "thinking" }, { type: "toolCall" }, { type: "toolCall" }]) === ["e1.t0", "e1.c0", "e1.c1"] */
-function positionalBlockIds(entryId: string, content: Block[]): string[] {
-	const counts = new Map<string, number>();
-	return content.map((block) => {
-		const letter = BLOCK_KIND_LETTERS[block.type] ?? "b";
-		const index = counts.get(letter) ?? 0;
-		counts.set(letter, index + 1);
-		return `${entryId}.${letter}${index}`;
-	});
-}
-
-/** The entry's content as stored in the session file, before any edit. */
-function originalContent(entry: SessionEntry): unknown {
-	return entry.type === "message" ? entry.message.content : (entry as { content: unknown }).content;
-}
-
-/** @example asBlocks("hi") === [{ type: "text", text: "hi" }] */
-function asBlocks(content: unknown): Block[] {
-	return typeof content === "string" ? [{ type: "text", text: content }] : (content as Block[]);
-}
-
-/**
- * Block IDs that survive edits: each current block keeps the ID of the original block it is a byte-for-byte copy of,
- * and text an edit inserted is a note, numbered n0, n1, … @example
- * stableBlockIds("e1", [{ type: "toolCall", id: "a" }, { type: "toolCall", id: "b" }], [{ type: "text", text: "note" }, { type: "toolCall", id: "b" }]) === ["e1.n0", "e1.c1"]
- */
-function stableBlockIds(entryId: string, original: Block[], current: Block[]): string[] {
-	const originalIds = positionalBlockIds(entryId, original);
-	const originalKeys = original.map((block) => JSON.stringify(block));
-	const used = new Set<number>();
-	let notes = 0;
-	return current.map((block) => {
-		const key = JSON.stringify(block);
-		const index = originalKeys.findIndex((candidate, position) => !used.has(position) && candidate === key);
-		if (index < 0) return `${entryId}.n${notes++}`;
-		used.add(index);
-		return originalIds[index];
-	});
-}
-
-function blockIdsOf(entry: ProjectedEntry): string[] {
-	return stableBlockIds(entry.sourceEntry.id, asBlocks(originalContent(entry.sourceEntry)), asBlocks(entry.messages.at(-1)!.content));
 }
 
 function isEdited(entry: ProjectedEntry): boolean {
@@ -177,23 +110,6 @@ function storedTokens(entry: SessionEntry, model: CurrentModel): number {
 	const blocks = asBlocks(originalContent(entry));
 	if (entry.type === "message" && entry.message.role === "assistant") return sentContentTokens(entry.message, blocks, model);
 	return blocks.reduce((total, block) => total + blockTokens(block), 0);
-}
-
-/** Pair each tool result with its call the way Pi replays them: the earliest unanswered call with that ID. */
-function pairResults(entries: ProjectedEntry[]): Map<Block, ProjectedEntry> {
-	const resultByCall = new Map<Block, ProjectedEntry>();
-	const openCalls = new Map<string, Block[]>();
-	for (const entry of entries) {
-		const message = entry.messages.at(-1)!;
-		if (message.role === "assistant") {
-			for (const block of message.content) if (block.type === "toolCall") openCalls.set(block.id, [...(openCalls.get(block.id) ?? []), block]);
-		}
-		if (message.role === "toolResult") {
-			const call = openCalls.get(message.toolCallId)?.shift();
-			if (call) resultByCall.set(call, entry);
-		}
-	}
-	return resultByCall;
 }
 
 /** @example labelled("a1b2c3d4 result, 11-05 22:00, ~5 est.", "hi\nthere") === "a1b2c3d4 result, 11-05 22:00, ~5 est.: hi" */
@@ -487,6 +403,11 @@ function removedOutlineOf(projection: SessionProjection, model: CurrentModel): s
 		const head = `${sourceEntry.id} ${role}, ${sourceEntry.timestamp.slice(5, 16).replace("T", " ")}, ~${formatTokens(storedTokens(sourceEntry, model))} est.`;
 		return `- ${labelled(head, textOf(originalContent(sourceEntry)))}`;
 	});
+	const removedIds = new Set(removed.map(entry => entry.sourceEntry.id));
+	for (const [id, range] of rangesOf(projection)) {
+		if (!range.members.some(member => removedIds.has(member))) continue;
+		lines.push(`Fold ${id} (${range.from} → ${range.to}): ${JSON.stringify(range.note ?? "")}`);
+	}
 	return [`${removed.length} entr${removed.length === 1 ? "y" : "ies"} removed by edits; {"restore": id} brings one back:`, ...lines].join("\n");
 }
 
@@ -502,238 +423,6 @@ function projectWithEdits(sessionManager: ReadonlySessionManager, drafts: Draft[
 
 function editsOf(drafts: Draft[]): ContextEdit[] {
 	return drafts.filter((draft): draft is ContextEdit => draft.type === "context_edit");
-}
-
-/** Ranges whose note holder has not been restored since the range was folded, in the order they were folded.
- * Compaction can retain edits whose targets were summarized away, which cannot restore a holder in this projection.
- */
-function liveRanges(projection: SessionProjection): Range[] {
-	const entryById = new Map(projection.entries.map(({ sourceEntry }) => [sourceEntry.id, sourceEntry]));
-	let ranges: Range[] = [];
-	for (const { sourceEntry } of projection.entries) {
-		if (sourceEntry.type === "custom" && sourceEntry.customType === RANGE_ENTRY) ranges.push(sourceEntry.data as Range);
-		if (sourceEntry.type !== "context_edit" || sourceEntry.replacement === null || !entryById.has(sourceEntry.targetId)) continue;
-		const restored = JSON.stringify(sourceEntry.replacement.content) === JSON.stringify(originalContent(entryById.get(sourceEntry.targetId)!));
-		if (restored) ranges = ranges.filter((range) => range.holder !== sourceEntry.targetId);
-	}
-	return ranges;
-}
-
-type Replayed = { entry: ProjectedEntry; message: ProjectedEntry["messages"][number] };
-
-/**
- * Pi sends each later system entry directly before the next assistant message, and Anthropic rejects a system message right
- * after an assistant message. So two assistant messages with a system entry between them need a user message or tool result between them too.
- */
-function systemOrderProblems(replayed: Replayed[]): { system: string; before: string; after: string }[] {
-	const problems: { system: string; before: string; after: string }[] = [];
-	let previousAssistant: ProjectedEntry | undefined;
-	let heldSystem: ProjectedEntry | undefined;
-	let userSince = false;
-	for (const { entry, message } of replayed) {
-		if (message.role === "system") heldSystem ??= entry;
-		else if (message.role !== "assistant") userSince = true;
-		else {
-			if (previousAssistant && heldSystem && !userSince) {
-				const [system, before, after] = [heldSystem, previousAssistant, entry].map(({ sourceEntry }) => sourceEntry.id);
-				problems.push({ system, before, after });
-			}
-			[previousAssistant, heldSystem, userSince] = [entry, undefined, false];
-		}
-	}
-	return problems;
-}
-
-/** The messages Pi replays, with their entries: Pi does not replay failed or aborted assistant attempts. */
-function replayedOf(projection: SessionProjection): Replayed[] {
-	return projection.entries.flatMap((entry) =>
-		entry.messages
-			.filter((message) => !(message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")))
-			.map((message) => ({ entry, message })),
-	);
-}
-
-/** Message-order problems and checked/unmatched call IDs; the newest assistant's calls are still running. */
-function contextProblems(projection: SessionProjection): { problems: string[]; unmatchedCalls: string[]; calls: Set<string> } {
-	const calls = new Set<string>();
-	const unmatchedCalls: string[] = [];
-	const replayed = replayedOf(projection);
-	const sent = replayed.filter(({ message }) => message.role !== "system");
-	const problems = systemOrderProblems(replayed).map(({ system, before, after }) =>
-		`system entry ${system} would directly follow assistant message ${before}, which Anthropic rejects; keep a user message or tool result between ${before} and ${after}, for example start the fold at a user message so that it holds the note`);
-	if (sent.length > 0 && !USER_ROLES.has(sent[0].message.role)) {
-		problems.push(`the context would start with ${sent[0].entry.sourceEntry.id}, a ${sent[0].message.role} message, instead of a user message`);
-	}
-	const lastAssistantIndex = sent.findLastIndex(({ message }) => message.role === "assistant");
-	const openCalls = new Map<string, string>();
-	sent.forEach(({ entry, message }, index) => {
-		if (message.role === "assistant") {
-			unmatchedCalls.push(...openCalls.values());
-			openCalls.clear();
-			const ids = blockIdsOf(entry);
-			message.content.forEach((block: Block, blockIndex: number) => {
-				if (block.type !== "toolCall" || index === lastAssistantIndex) return;
-				calls.add(ids[blockIndex]);
-				openCalls.set(block.id, ids[blockIndex]);
-			});
-		}
-		if (message.role === "toolResult" && !openCalls.delete(message.toolCallId) && index < lastAssistantIndex) {
-			problems.push(`result ${entry.sourceEntry.id} would lose its call`);
-		}
-	});
-	unmatchedCalls.push(...openCalls.values());
-	return { problems, unmatchedCalls, calls };
-}
-
-type Content = Block[] | string | null;
-
-/**
- * Turn the agent's operations into context edits. Operations apply in order to a working copy of the context, so a later
- * operation sees what earlier ones did; the edits are the entries whose final content differs from the current context.
- * Each fold's note is a bead: restoring its holder restores its range, and the ranges of older beads inside it, as stored.
- * Throws on any invalid operation.
- */
-function compileOperations(base: SessionProjection, operations: Operation[]): Draft[] {
-	const byId = new Map(base.entries.map((entry) => [entry.sourceEntry.id, entry]));
-	const latestAssistant = visibleEntries(base).findLast((entry) => entry.messages.at(-1)!.role === "assistant");
-	const currentOf = (entry: ProjectedEntry): Content => (entry.messages.length > 0 ? (entry.messages.at(-1)!.content as Block[] | string) : null);
-	const working = new Map<string, Content>();
-	const contentOf = (entry: ProjectedEntry): Content => (working.has(entry.sourceEntry.id) ? working.get(entry.sourceEntry.id)! : currentOf(entry));
-	const set = (entry: ProjectedEntry, content: Content): void => void working.set(entry.sourceEntry.id, content);
-	const roleOf = (entry: ProjectedEntry): string => (entry.sourceEntry.type === "message" ? entry.sourceEntry.message.role : "custom");
-	const asText = (entry: ProjectedEntry, text: string): Content => (roleOf(entry) === "assistant" ? [{ type: "text", text }] : text);
-
-	const editable = (id: string): ProjectedEntry => {
-		const entry = byId.get(id);
-		if (!entry || !isEditable(entry.sourceEntry)) throw new Error(`${id} is not an editable entry in this session's context`);
-		if (entry === latestAssistant) throw new Error(`${id} is your current message, whose call is still running; it cannot be edited`);
-		return entry;
-	};
-	const present = (id: string): ProjectedEntry => {
-		const entry = editable(id);
-		if (contentOf(entry) === null) throw new Error(`${id} is not in your current context; use an ID from context_outline`);
-		return entry;
-	};
-	const blocksOf = (entry: ProjectedEntry): Block[] => asBlocks(contentOf(entry));
-	const resolveBlock = (blockId: string): { entry: ProjectedEntry; blocks: Block[]; index: number } => {
-		const entry = present(blockId.split(".")[0]);
-		const blocks = blocksOf(entry);
-		const index = stableBlockIds(entry.sourceEntry.id, asBlocks(originalContent(entry.sourceEntry)), blocks).indexOf(blockId);
-		if (index < 0) throw new Error(`${blockId} is not a block of ${entry.sourceEntry.id}; use a block ID from context_outline`);
-		return { entry, blocks, index };
-	};
-	const position = new Map(base.entries.map((entry, index) => [entry, index]));
-	let ranges = liveRanges(base);
-	const created: Range[] = [];
-	const hasNote = (entry: ProjectedEntry): boolean =>
-		contentOf(entry) !== null && stableBlockIds(entry.sourceEntry.id, asBlocks(originalContent(entry.sourceEntry)), blocksOf(entry)).some((id) => id.includes(".n"));
-	/** Fold from → to into one note on its first user or assistant message; the rest are removed. A note it hides is named in it. */
-	const foldStretch = (from: string, to: string, note: string, label: string): void => {
-		const start = position.get(present(from))!;
-		const end = position.get(present(to))!;
-		if (end < start) throw new Error(`${label} ends before it starts`);
-		// Entries Pi cannot edit, such as tool-declaration system messages, stay where they are.
-		const range = base.entries.slice(start, end + 1).filter((entry) => isEditable(entry.sourceEntry) && contentOf(entry) !== null);
-		const carrier = range.find((entry) => roleOf(entry) !== "toolResult");
-		if (!carrier) throw new Error(`${label} has no user or assistant message to hold the note`);
-		const hidden = range.filter(hasNote).map(({ sourceEntry }) => sourceEntry.id);
-		for (const entry of range) set(editable(entry.sourceEntry.id), null);
-		set(carrier, asText(carrier, hidden.length === 0 ? note : `${note} [Also hides the earlier notes on ${hidden.join(", ")}.]`));
-		const folded = { holder: carrier.sourceEntry.id, from, to };
-		ranges.push(folded);
-		created.push(folded);
-	};
-	/** The entry and everything that comes back with it: a call entry's results, a result's call entry, and a note holder's ranges. */
-	const restoreSet = (start: ProjectedEntry): ProjectedEntry[] => {
-		const restoring = new Set([start]);
-		for (const entry of restoring) {
-			const call = callEntryOfResult(entry);
-			if (call) restoring.add(call);
-			for (const block of asBlocks(originalContent(entry.sourceEntry))) {
-				const result = block.type === "toolCall" ? resultOfCall(entry, block.id) : undefined;
-				if (result) restoring.add(result);
-			}
-			for (const range of ranges.filter(({ holder }) => holder === entry.sourceEntry.id)) {
-				const members = base.entries.slice(position.get(byId.get(range.from)!)!, position.get(byId.get(range.to)!)! + 1);
-				for (const member of members) if (isEditable(member.sourceEntry)) restoring.add(member);
-			}
-		}
-		return [...restoring];
-	};
-	const resultOfCall = (callEntry: ProjectedEntry, callId: string): ProjectedEntry | undefined =>
-		base.entries.slice(position.get(callEntry)! + 1).find(({ sourceEntry }) => sourceEntry.type === "message" && sourceEntry.message.role === "toolResult" && sourceEntry.message.toolCallId === callId);
-	const callEntryOfResult = (resultEntry: ProjectedEntry): ProjectedEntry | undefined => {
-		const source = resultEntry.sourceEntry;
-		if (source.type !== "message" || source.message.role !== "toolResult") return undefined;
-		const callId = source.message.toolCallId;
-		return base.entries.slice(0, position.get(resultEntry)).findLast(({ sourceEntry }) =>
-			sourceEntry.type === "message" && sourceEntry.message.role === "assistant" &&
-			sourceEntry.message.content.some((block) => block.type === "toolCall" && block.id === callId));
-	};
-
-	for (const operation of operations) {
-		if ("restore" in operation) {
-			const restoring = restoreSet(editable(operation.restore));
-			if (restoring.includes(latestAssistant!)) throw new Error(`${operation.restore} belongs to your current message, whose call is still running`);
-			for (const entry of restoring) set(entry, originalContent(entry.sourceEntry) as Content);
-			const restoredIds = new Set(restoring.map(({ sourceEntry }) => sourceEntry.id));
-			ranges = ranges.filter(({ holder }) => !restoredIds.has(holder));
-		} else if ("foldRange" in operation) {
-			const { from, to, note } = operation.foldRange;
-			foldStretch(from, to, note, `foldRange ${from} → ${to}`);
-		} else if ("dropThinking" in operation) {
-			const before = position.get(present(operation.dropThinking.before))!;
-			const kept = new Set(operation.dropThinking.except ?? []);
-			for (const entry of base.entries.slice(0, before)) {
-				if (roleOf(entry) !== "assistant" || entry === latestAssistant || contentOf(entry) === null || kept.has(entry.sourceEntry.id)) continue;
-				const blocks = blocksOf(entry);
-				const ids = stableBlockIds(entry.sourceEntry.id, asBlocks(originalContent(entry.sourceEntry)), blocks);
-				const keptBlocks = blocks.filter((block, index) => block.type !== "thinking" || kept.has(ids[index]));
-				if (keptBlocks.length !== blocks.length) set(entry, keptBlocks);
-			}
-		} else if ("fold" in operation) {
-			const { entry, blocks, index } = resolveBlock(operation.fold);
-			const block = blocks[index];
-			if (block.type !== "toolCall") throw new Error(`${operation.fold} is not a tool call; fold takes a call block ID such as ${entry.sourceEntry.id}.c0`);
-			const result = resultOfCall(entry, block.id);
-			if (!result || contentOf(result) === null) throw new Error(`${operation.fold} has no result in context to fold`);
-			set(entry, blocks.map((candidate, position) => (position === index ? { type: "text", text: operation.note } : candidate)));
-			set(result, null);
-		} else if (operation.id.includes(".")) {
-			const { entry, blocks, index } = resolveBlock(operation.id);
-			if (blocks[index].type === "toolCall") throw new Error(`${operation.id} is a tool call; use fold to replace a call together with its result`);
-			const replacement = operation.replacement === null ? [] : [{ type: "text", text: operation.replacement }];
-			set(entry, [...blocks.slice(0, index), ...replacement, ...blocks.slice(index + 1)]);
-		} else if (operation.replacement === null) {
-			// The hint names the call only while its block is still in the call entry; otherwise the general refusal below applies.
-			const target = present(operation.id);
-			const call = callEntryOfResult(target);
-			const callId = (target.sourceEntry as { message: { toolCallId?: string } }).message.toolCallId;
-			const current = call && contentOf(call) !== null ? blocksOf(call) : [];
-			const index = current.findIndex((block) => block.type === "toolCall" && block.id === callId);
-			if (call && index >= 0) {
-				const callBlock = stableBlockIds(call.sourceEntry.id, asBlocks(originalContent(call.sourceEntry)), current)[index];
-				throw new Error(`${operation.id} is a tool result, which cannot hold a note; fold its call instead: {"fold": "${callBlock}", "note": ...}`);
-			}
-			// A deletion is a one-entry fold: it leaves a note that restores the entry.
-			foldStretch(operation.id, operation.id, `[Entry removed by edit_context; {"restore": "${operation.id}"} brings it back.]`, `removing ${operation.id}`);
-		} else {
-			const entry = present(operation.id);
-			set(entry, asText(entry, operation.replacement));
-		}
-	}
-
-	const edits = base.entries.flatMap((entry): ContextEdit[] => {
-		if (!working.has(entry.sourceEntry.id)) return [];
-		const content = working.get(entry.sourceEntry.id)!;
-		if (JSON.stringify(content) === JSON.stringify(currentOf(entry))) return [];
-		const emptied = Array.isArray(content) && content.length === 0;
-		const replacement = content === null ? null : { content: (emptied ? [{ type: "text", text: EMPTIED_TEXT }] : content) as ContextEditableContent };
-		return [{ type: "context_edit", targetId: entry.sourceEntry.id, replacement }];
-	});
-	// A range restored later in the same batch is not stored.
-	const stored = created.filter((range) => ranges.includes(range)).map((data): Draft => ({ type: "custom", customType: RANGE_ENTRY, data }));
-	return [...edits, ...stored];
 }
 
 /**
@@ -836,7 +525,7 @@ function foldedOutlineNote(base: SessionProjection, batch: Draft[], outline: Fol
  * Those before the earliest change are left, since folding them would move the cache break earlier. So is one whose fold
  * would put a system entry right after an assistant message, which Anthropic rejects; `project` builds the context drafts would give.
  */
-function withAutomaticFolds(base: SessionProjection, operations: Operation[], drafts: Draft[], model: CurrentModel, project: (drafts: Draft[]) => SessionProjection): { drafts: Draft[]; note: string } {
+function withAutomaticFolds(base: SessionProjection, operations: Operation[], drafts: Draft[], model: CurrentModel, project: (drafts: Draft[]) => SessionProjection, fork: boolean): { drafts: Draft[]; note: string } {
 	if (editsOf(drafts).length === 0) return { drafts, note: "" };
 	const earliest = earliestChange(base, drafts).position;
 	const targeted = new Set(editsOf(drafts).map(({ targetId }) => targetId));
@@ -845,12 +534,12 @@ function withAutomaticFolds(base: SessionProjection, operations: Operation[], dr
 	const after = calls.filter((call) => call.position > earliest);
 	const left = calls.filter((call) => call.position <= earliest);
 	const orderProblems = (candidate: Draft[]): Set<string> => new Set(systemOrderProblems(replayedOf(project(candidate))).map(({ system }) => system));
-	const existing = orderProblems(drafts);
+	validateProjection(base, project(drafts), true, fork);
 	// Each candidate is checked together with the folds already accepted, since two folds can misplace what neither does alone.
 	const accepted: Operation[] = [];
 	const misplaced = after.map((call) => {
 		const fold = { fold: call.blockId, note: "" };
-		const system = [...orderProblems(compileOperations(base, [...operations, ...accepted, fold]))].find((candidate) => !existing.has(candidate));
+		const system = [...orderProblems(compileOperations(base, [...operations, ...accepted, fold]))].at(0);
 		if (system === undefined) accepted.push(fold);
 		return system;
 	});
@@ -867,7 +556,7 @@ function withAutomaticFolds(base: SessionProjection, operations: Operation[], dr
 		const count = folded.filter((call) => call.kind === kind).length;
 		return count === 0 ? [] : [`${count} earlier ${kind}${count === 1 ? "" : "s"}`];
 	});
-	const foldedNote = ` Also folds ${counts.join(" and ")} after the earliest change (${folded.map((call) => call.blockId).join(", ")}), at no extra cache cost; each leaves a note on how to restore it.`;
+	const foldedNote = ` Also folds ${counts.join(" and ")} after the earliest change (${folded.map((call) => call.blockId).join(", ")}), at no extra cache cost; each leaves a fit-time note.`;
 	return { drafts: compileOperations(base, [...operations, ...folds]), note: foldedNote + leftNote + skippedNote };
 }
 
@@ -893,15 +582,6 @@ function effectReport(base: SessionProjection, edited: SessionProjection, drafts
 		`Earliest change: ${earliest.id}, entry ${earliest.position + 1} of ${entries}; ~${formatTokens(reprocessed)} est. tokens from there on are reprocessed without the prompt cache once.`,
 		hasUnmatchedCalls ? "All previously paired calls and results stay together." : "Every tool call still has its result.",
 	].join(" ");
-}
-
-/** @example operationLabel({ fold: "a1.c0", note: "x" }) === "fold a1.c0" */
-function operationLabel(operation: Operation): string {
-	if ("fold" in operation) return `fold ${operation.fold}`;
-	if ("restore" in operation) return `restore ${operation.restore}`;
-	if ("foldRange" in operation) return `foldRange ${operation.foldRange.from} → ${operation.foldRange.to}`;
-	if ("dropThinking" in operation) return `dropThinking before ${operation.dropThinking.before}`;
-	return `${operation.replacement === null ? "remove" : "replace"} ${operation.id}`;
 }
 
 /**
@@ -971,6 +651,7 @@ const contextReadTool = defineTool({
 	},
 });
 
+const fitNote = Type.String({ description: "For future curators only: index what the fold contains so they can decide whether to restore it. Not a runtime summary." });
 const editContextTool = defineTool({
 	name: "edit_context",
 	label: "Edit Context",
@@ -982,15 +663,15 @@ const editContextTool = defineTool({
 		"Plan the full edit before applying it in one batch. Use IDs from the outline. Base replacements and notes only on content already present.",
 		"",
 		"Operations:",
-		"- {id, replacement}: replace an entry or a thinking/text block. null removes it. Removing an entry leaves a restorable bead.",
-		"- {fold: callBlockId, note}: replace a tool call and its result with one note.",
-		"- {foldRange: {from, to, note}}: replace a contiguous range with a note in its first user or assistant entry. Do not split an existing call/result pair.",
+		"- {id, replacement}: replace an entry or thinking/text block with text, or remove it with null. To edit an existing call in place, use its block ID with replacement: {arguments: {...}}.",
+		"- {fold: callBlockId, note}: remove a call and its result together. Fold notes are metadata, not replacement messages.",
+		"- {foldRange: {from, to, note, summary?}}: remove every visible editable entry between the endpoints inclusive. Only a multi-entry range can leave a runtime summary. Do not split a call/result pair.",
 		"- {dropThinking: {before, except}}: remove thinking before the named entry, except the named entries or blocks.",
-		"- {restore: entryId}: restore original content. Restoring a call or result also restores its partner. Restoring a fold's note holder restores the whole range, including older notes. Restoring another member keeps the note.",
+		"- {restore: entryId}: restore only that original entry and tool partners. {restoreRange: foldId}: restore all original members by fold ID from context_outline({removed:true}).",
 		"",
 		"dryRun previews the effects without changing context and returns a plan ID. It reports estimated tokens freed, cache rewrite cost, individual operation effects and pairing checks. {apply: planId} commits that exact plan. A refused edit changes nothing and explains why.",
 		"",
-		"Operations run in order. Edits take effect on the next request. Originals remain in the session file. You cannot edit your current message. Earlier affected outlines fold automatically, with notes explaining restoration.",
+		"Operations run in order. Edits take effect on the next request. Originals remain in the session file. You cannot edit your current message. Earlier affected outlines fold automatically, with fit-time notes.",
 		"",
 		"Everything after the earliest change is reprocessed without the prompt cache once. Batch changes to avoid paying that rewrite repeatedly.",
 	].join("\n"),
@@ -998,11 +679,15 @@ const editContextTool = defineTool({
 		operations: Type.Optional(
 			Type.Array(
 				Type.Union([
-					Type.Object({ id: Type.String(), replacement: Type.Union([Type.String(), Type.Null()]) }),
-					Type.Object({ fold: Type.String(), note: Type.String() }),
+					Type.Object({ id: Type.String(), replacement: Type.Union([Type.String(), Type.Null(), Type.Object({ arguments: Type.Record(Type.String(), Type.Unknown()) })]) }),
+					Type.Object({ fold: Type.String(), note: fitNote }),
 					Type.Object({ dropThinking: Type.Object({ before: Type.String(), except: Type.Optional(Type.Array(Type.String())) }) }),
 					Type.Object({ restore: Type.String() }),
-					Type.Object({ foldRange: Type.Object({ from: Type.String(), to: Type.String(), note: Type.String() }) }),
+					Type.Object({ restoreRange: Type.String() }),
+					Type.Object({ foldRange: Type.Object({
+						from: Type.String(), to: Type.String(), note: fitNote,
+						summary: Type.Optional(Type.String({ description: "For the runtime model: the takeaway, not an index. To summarize one entry, replace it instead." })),
+					}) }),
 				]),
 				{ minItems: 1 },
 			),
@@ -1015,38 +700,33 @@ const editContextTool = defineTool({
 		const sessionId = sessionManager.getSessionId();
 		const queued = pendingDraftsBySession.get(sessionId) ?? [];
 		const base = projectWithEdits(sessionManager, queued);
+		const fork = Boolean(sessionManager.getHeader()?.parentSession);
 
 		let drafts: Draft[];
 		let breakdown: string;
 		let outlineNote: string;
+		let effects: string[] = [];
 		if (parameters.apply !== undefined) {
 			const plan = plansById.get(parameters.apply);
 			if (!plan || plan.sessionId !== sessionId) throw new Error(`No dry-run plan ${parameters.apply} in this session; plans are lost on reload, so run the dry run again`);
-			({ drafts, breakdown, outlineNote } = plan);
+			({ drafts, breakdown, outlineNote, effects } = plan);
 		} else {
 			if (!parameters.operations) throw new Error("Give operations, or apply a plan ID from a dry run");
 			const operations = parameters.operations as Operation[];
 			const project = (candidate: Draft[]): SessionProjection => projectWithEdits(sessionManager, [...queued, ...candidate]);
-			({ drafts, note: outlineNote } = withAutomaticFolds(base, operations, compileOperations(base, operations), ctx.model, project));
+			({ drafts, note: outlineNote } = withAutomaticFolds(base, operations, compileOperations(base, operations, { effects }), ctx.model, project, fork));
 			breakdown = operationBreakdown(sessionManager, queued, base, operations, ctx.model);
 		}
 
 		if (editsOf(drafts).length === 0) throw new Error("Nothing to apply: these operations leave the context as it is, for example restoring entries that are not edited");
 		const edited = projectWithEdits(sessionManager, [...queued, ...drafts]);
-		// Forks inherit in-flight parent calls; restoring one must also recover its original unmatched form.
-		const previous = contextProblems(base);
-		const original = projectWithEdits(sessionManager, base.entries
-			.filter(({ sourceEntry }) => isEditable(sourceEntry))
-			.map(({ sourceEntry }): ContextEdit => ({ type: "context_edit", targetId: sourceEntry.id, replacement: { content: originalContent(sourceEntry) as ContextEditableContent } })));
-		const inheritedCalls = new Set([...previous.unmatchedCalls, ...contextProblems(original).unmatchedCalls.filter((blockId) => !previous.calls.has(blockId))]);
-		const { problems, unmatchedCalls } = contextProblems(edited);
-		problems.push(...unmatchedCalls.filter((blockId) => !inheritedCalls.has(blockId)).map((blockId) => `call ${blockId} would lose its result`));
-		if (problems.length > 0) throw new Error(`No edits applied, because ${problems.join("; ")}`);
-		const report = effectReport(base, edited, drafts, ctx.model, unmatchedCalls.length > 0) + outlineNote + breakdown;
+		const inherited = validateProjection(base, edited, true, fork);
+		const implied = effects.length === 0 ? "" : ` Implied effects: ${effects.join("; ")}.`;
+		const report = effectReport(base, edited, drafts, ctx.model, inherited) + implied + outlineNote + breakdown;
 
 		if (parameters.dryRun) {
 			const planId = `plan-${++planCount}`;
-			plansById.set(planId, { sessionId, drafts, breakdown, outlineNote });
+			plansById.set(planId, { sessionId, drafts, breakdown, outlineNote, effects });
 			return { content: [{ type: "text" as const, text: `Dry run, nothing applied. Context now: ${meterReading(ctx.getContextUsage())}. ${report} To apply exactly this, call edit_context with {"apply": "${planId}"}.` }] };
 		}
 		pendingDraftsBySession.set(sessionId, [...queued, ...drafts]);

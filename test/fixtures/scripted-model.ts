@@ -315,8 +315,7 @@ const scripts: Record<string, ScriptStep[]> = {
 		},
 		(messages) => {
 			recordContext(messages);
-			const note = messages.flatMap((message) => (message.role === "assistant" ? message.content : [])).find((block) => block.text?.includes("result folded"));
-			const restore = JSON.parse(note.text.match(/\{"restore": "\w+"\}/)[0]);
+			const restore = { restore: lastToolResultText(messages).match(/Also folds .*?after the earliest change \((\w+)\.c0/)![1] };
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [restore] }));
 		},
 		record,
@@ -328,7 +327,7 @@ const scripts: Record<string, ScriptStep[]> = {
 		(messages) => {
 			const ids = assistantEntryIds(lastToolResultText(messages));
 			const secondReadResult = lastToolResultText(messages).split("\n").filter((line) => /^    - \S+ result/.test(line))[1].trim().split(" ")[1];
-			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ foldRange: { from: ids[0], to: secondReadResult, note: "RANGE-NOTE" } }] }));
+			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ foldRange: { from: ids[0], to: secondReadResult, note: "index", summary: "RANGE-NOTE" } }] }));
 		},
 		record,
 	],
@@ -403,7 +402,7 @@ const scripts: Record<string, ScriptStep[]> = {
 		record,
 	],
 	// O1 outlines, E reads the user message, A3 reads a file, L reads the user message again; then the agent folds A3's read,
-	// so L's read sits after the earliest change and E's before it; last, the agent restores L's read from its note.
+	// so L's read sits after the earliest change and E's before it. Restore L via the receipt.
 	"context-read-folds": [
 		outline,
 		(messages) => fauxAssistantMessage(fauxToolCall("context_read", { id: outlineId(lastToolResultText(messages), "user", "") })),
@@ -419,8 +418,8 @@ const scripts: Record<string, ScriptStep[]> = {
 		},
 		(messages) => {
 			recordContext(messages);
-			const note = messages.flatMap((message) => (message.role === "assistant" ? message.content : [])).find((block) => block.text?.startsWith("[Read message"));
-			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [JSON.parse(note?.text.match(/\{"restore": "\w+"\}/)?.[0] ?? "{}")] }));
+			const restore = lastToolResultText(messages).match(/Also folds .*?after the earliest change \(\w+\.c0, (\w+)\.c0/)![1];
+			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ restore }] }));
 		},
 		record,
 	],
@@ -493,11 +492,12 @@ const scripts: Record<string, ScriptStep[]> = {
 			const [first, , third] = assistantEntryIds(outlineText);
 			systemEntryIds.third = third;
 			const end = resultIdOfCall(outlineText, `${third}.c0`);
-			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ foldRange: { from: first, to: end, note: "RANGE-NOTE" } }], dryRun: true }));
+			systemEntryIds.end = end;
+			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ foldRange: { from: first, to: end, note: "index", summary: "RANGE-NOTE" } }], dryRun: true }));
 		},
 		(messages) => {
 			recordContext(messages);
-			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${systemEntryIds.third}.c0`, note: "FOLD-NOTE" }] }));
+			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ foldRange: { from: systemEntryIds.third, to: systemEntryIds.end, note: "index", summary: "FOLD-NOTE" } }] }));
 		},
 		record,
 	],
@@ -517,15 +517,15 @@ const scripts: Record<string, ScriptStep[]> = {
 		(messages) => {
 			recordContext(messages);
 			// Starting at the user message makes it the note's holder, so the system entries after the range follow a user message.
-			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ foldRange: { from: systemEntryIds.user, to: systemEntryIds.end, note: "RANGE-NOTE" } }] }));
+			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ foldRange: { from: systemEntryIds.user, to: systemEntryIds.end, note: "index", summary: "RANGE-NOTE" } }] }));
 		},
 		record,
 	],
 	// A1 reads; A2 outlines, and an event turns a tool on after its result; A3 folds the read. The fold's batch would also
-	// fold A2's outline, which would leave A2's note, then the system entry, then the next assistant message.
+	// fold A2's outline, which would leave A2's interim text, then the system entry, then the next assistant message.
 	"automatic-fold-before-system-entry": [
 		() => fauxAssistantMessage(readNull()),
-		() => fauxAssistantMessage(fauxToolCall("context_outline", { minTokens: 0 })),
+		() => fauxAssistantMessage([fauxText("interim"), fauxToolCall("context_outline", { minTokens: 0 })]),
 		(messages) => {
 			const [read] = assistantEntryIds(lastToolResultText(messages));
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${read}.c0`, note: "READ-NOTE" }] }));
@@ -536,7 +536,7 @@ const scripts: Record<string, ScriptStep[]> = {
 	// the other result between the outline's entry and the system entry, folding both does not.
 	"automatic-folds-of-one-entry-before-system-entry": [
 		() => fauxAssistantMessage(readNull()),
-		() => fauxAssistantMessage([fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { removed: true })]),
+		() => fauxAssistantMessage([fauxText("interim"), fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { removed: true })]),
 		(messages) => {
 			const outlineText = messages.filter((message) => message.role === "toolResult").at(-2).content[0].text as string;
 			const [read] = assistantEntryIds(outlineText);
@@ -554,13 +554,12 @@ const scripts: Record<string, ScriptStep[]> = {
 		},
 		outline,
 		(messages) => {
-			const [, readB] = assistantEntryIds(lastToolResultText(messages));
+			const [readB] = assistantEntryIds(lastToolResultText(messages));
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${readB}.c0`, note: "B-NOTE" }] }));
 		},
 		(messages) => {
 			recordContext(messages);
-			const notes = messages.flatMap((message) => (message.role === "assistant" ? message.content : [])).filter((block) => block.text?.includes("result folded"));
-			const restore = JSON.parse(notes.at(-1).text.match(/\{"restore": "\w+"\}/)[0]);
+			const restore = { restore: lastToolResultText(messages).match(/Also folds .*?after the earliest change \((\w+)\.c0/)![1] };
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [restore] }));
 		},
 		(messages) => {

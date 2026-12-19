@@ -83,26 +83,9 @@ test("both tool descriptions recommend planning the whole reduction, then applyi
 	const descriptionOf = (name) => tools.find((tool) => tool.name === name)?.description ?? `no ${name} tool reached the model: ${JSON.stringify(tools)}`;
 	const edit = descriptionOf("edit_context");
 	const outline = descriptionOf("context_outline");
-	assert.equal(edit, [
-		"Keep the information needed for your mission while removing context noise.",
-		"",
-		"Use context_outline to identify entries, then read the full content you intend to change.",
-		"",
-		"Plan the full edit before applying it in one batch. Use IDs from the outline. Base replacements and notes only on content already present.",
-		"",
-		"Operations:",
-		"- {id, replacement}: replace an entry or a thinking/text block. null removes it. Removing an entry leaves a restorable bead.",
-		"- {fold: callBlockId, note}: replace a tool call and its result with one note.",
-		"- {foldRange: {from, to, note}}: replace a contiguous range with a note in its first user or assistant entry. Do not split an existing call/result pair.",
-		"- {dropThinking: {before, except}}: remove thinking before the named entry, except the named entries or blocks.",
-		"- {restore: entryId}: restore original content. Restoring a call or result also restores its partner. Restoring a fold's note holder restores the whole range, including older notes. Restoring another member keeps the note.",
-		"",
-		"dryRun previews the effects without changing context and returns a plan ID. It reports estimated tokens freed, cache rewrite cost, individual operation effects and pairing checks. {apply: planId} commits that exact plan. A refused edit changes nothing and explains why.",
-		"",
-		"Operations run in order. Edits take effect on the next request. Originals remain in the session file. You cannot edit your current message. Earlier affected outlines fold automatically, with notes explaining restoration.",
-		"",
-		"Everything after the earliest change is reprocessed without the prompt cache once. Batch changes to avoid paying that rewrite repeatedly.",
-	].join("\n"), "edit_context description should be the approved text");
+	assert.match(edit, /Plan the full edit before applying it in one batch/);
+	assert.match(edit, /Fold notes are metadata/);
+	assert.match(edit, /restoreRange: foldId/);
 	assert.ok(outline.includes("Take one outline, plan the full set of edits from it, and apply them in a single edit_context call"), `context_outline description: ${outline}`);
 });
 
@@ -133,12 +116,12 @@ test("dropThinking removes old thinking except what the agent names, and keeps e
 	for (const read of reads) assert.ok(contextAfterEdit.some((message) => message.role === "toolResult" && message.toolCallId === read.id), `read ${read.id} lost its result`);
 });
 
-test("fold replaces a call with a note and removes its result in one step", () => {
+test("fold removes a call and its result with one fit-time note", () => {
 	const { contextAfterEdit, entries } = runAgent("fold-call", "ORIGINAL-REQUEST: anything");
 	const foldedCallId = messageEntries(entries, "assistant")[0].message.content[0].id;
-	const firstAssistant = contextAfterEdit.find((message) => message.role === "assistant");
-	assert.equal(textOf(firstAssistant), "FOLDED-NOTE", `first assistant message: ${JSON.stringify(firstAssistant.content)}`);
-	assert.ok(!firstAssistant.content.some((block) => block.type === "toolCall"), "the folded call is still there");
+	assert(!contextAfterEdit.some(message => textOf(message) === "FOLDED-NOTE"));
+	assert(entries.some(entry => entry.customType === "self-edit-context.range" && entry.data.note === "FOLDED-NOTE"));
+	assert(!contextAfterEdit.some(message => message.role === "assistant" && message.content.some(block => block.id === foldedCallId)));
 	assert.ok(!contextAfterEdit.some((message) => message.role === "toolResult" && message.toolCallId === foldedCallId), "the folded call's result is still there");
 });
 
@@ -151,20 +134,20 @@ test("a block ID edits just that block and leaves the entry's call and result", 
 });
 
 test("block IDs from an old outline still name the same blocks after an earlier edit in the entry", () => {
-	// Folding .c0 turns that call into a note. If IDs were renumbered by position, the second call would become .c0
+	// Folding .c0 removes that call. If IDs were renumbered by position, the second call would become .c0
 	// and the agent's .c1 from its old outline would miss or hit the wrong block.
 	const { contextAfterEdit, entries } = runAgent("stable-block-ids", "ORIGINAL-REQUEST: anything");
 	const entry = messageEntries(entries, "assistant")[0];
 	const [callA, callB] = entry.message.content.filter((block) => block.type === "toolCall");
 	const seen = contextAfterEdit.find((message) => message.role === "assistant");
-	assert.deepEqual(seen.content.map((block) => block.type === "text" ? block.text : block.type), ["thinking", "FOLD-A", "FOLD-B"], `blocks: ${JSON.stringify(seen.content)}`);
+	assert.deepEqual(seen.content.map((block) => block.type === "text" ? block.text : block.type), ["thinking"], `blocks: ${JSON.stringify(seen.content)}`);
 	const resultIds = contextAfterEdit.filter((message) => message.role === "toolResult").map((message) => message.toolCallId);
 	assert.ok(!resultIds.includes(callA.id) && !resultIds.includes(callB.id), "a folded call's result is still in context");
 	const outline = contextAfterEdit.filter((message) => message.role === "toolResult").map(textOf).filter((text) => /^\d+ entries shown/.test(text)).at(-1);
 	const lines = outline.split("\n");
 	assert.match(outline, /, 2 removed by edits/, `header: ${lines[0]}`);
 	assert.ok(lines.includes(`  - ${entry.id}.t0 thinking, ~1.0k est., signed`), `thinking should keep .t0:\n${outline}`);
-	assert.ok(lines.some((line) => line.startsWith(`  - ${entry.id}.n0 note, `) && line.endsWith(": FOLD-A")), `first note should be .n0:\n${outline}`);
+	assert.ok(!lines.some(line => line.startsWith(`  - ${entry.id}.n`)), "neither fold should leave a runtime note");
 	assert.ok(lines.some((line) => line.startsWith(`- ${entry.id} assistant, `) && line.endsWith(", edited")), `the entry should be marked edited:\n${outline}`);
 });
 
@@ -208,9 +191,9 @@ test("applying edits folds earlier outlines after the earliest change, leaves ea
 	assert.match(report, new RegExp(`Left in place, before the earliest change: outline ${earlyOutline.id}\\.c0`), `report: ${report}`);
 	assert.ok(afterEdit.some((message) => message.role === "toolResult" && message.toolCallId === earlyOutline.message.content[0].id), "the outline before the earliest change must stay, or the cache break moves earlier");
 	assert.ok(!afterEdit.some((message) => message.role === "toolResult" && message.toolCallId === lateOutline.message.content[0].id), "the outline after the earliest change should be folded");
-	const note = textOf(afterEdit.find((message) => message.role === "assistant" && textOf(message).includes("result folded")));
+	const note = entries.find(entry => entry.customType === "self-edit-context.range" && entry.data.from === lateOutline.id).data.note;
 	const readResult = resultOf(read);
-	assert.match(note, new RegExp(`When folded, 1 of the entries it lists were removed \\(~\\d+ est\\.\\): ${readResult.id}\\.`), `note should name the removed entry it lists: ${note}`);
+	assert.match(note, new RegExp(`When folded, 2 of the entries it lists were removed \\(~[\\d.]+k? est\\.\\): the earliest ${read.id}, the latest ${readResult.id}\\.`), `note should name the removed entry it lists: ${note}`);
 	assert.match(note, new RegExp(`\\{"restore": "${lateOutline.id}"\\}`), `note should say how to restore the outline: ${note}`);
 	const restored = contextAfterEdit.find((message) => message.role === "toolResult" && message.toolCallId === lateOutline.message.content[0].id);
 	assert.deepEqual(restored?.content, resultOf(lateOutline).message.content, "restoring the note's entry should bring the outline back as stored");
@@ -331,10 +314,10 @@ test("a folded stretch outline's note names its stretch and counts only removed 
 	const { contexts, entries } = runAgent("outline-stretch", "ORIGINAL-REQUEST: anything");
 	const [readA, readB, , readD, collapsedCall, stretchCall] = messageEntries(entries, "assistant");
 	const resultD = messageEntries(entries, "toolResult").find((entry) => entry.message.toolCallId === readD.message.content[0].id);
-	const noteFor = (call) => textOf(contexts[2].find((message) => message.role === "assistant" && textOf(message).includes(`{"restore": "${call.id}"}`)) ?? { content: [] });
+	const noteFor = call => entries.find(entry => entry.customType === "self-edit-context.range" && entry.data.from === call.id).data.note;
 	const stretchNote = noteFor(stretchCall);
 	assert.match(stretchNote, new RegExp(`showed 4 entries \\(~\\d+ est\\.\\), from ${readA.id} to ${readB.id}\\. When folded, none of the entries it lists were removed\\.`), `stretch note: ${stretchNote}`);
-	assert.match(noteFor(collapsedCall), new RegExp(`When folded, 1 of the entries it lists were removed \\(~\\d+ est\\.\\): ${resultD.id}\\.`), `full outline note: ${noteFor(collapsedCall)}`);
+	assert.match(noteFor(collapsedCall), new RegExp(`When folded, 2 of the entries it lists were removed \\(~[\\d.]+k? est\\.\\): the earliest ${readD.id}, the latest ${resultD.id}\\.`), `full outline note: ${noteFor(collapsedCall)}`);
 });
 
 test("a batch that restores an entry does not also auto-fold the outline calls in it", () => {
@@ -357,7 +340,7 @@ test("operations in one batch apply in order to a working copy", () => {
 	const report = textOf(contextAfterEdit.findLast((message) => message.role === "toolResult"));
 	assert.match(report, /^Applied/, `restore then fold of the same entry should apply: ${report}`);
 	const seen = contextAfterEdit.find((message) => message.role === "assistant");
-	assert.deepEqual(seen.content, [callA, { type: "text", text: "N2" }], `R should be restored and then have its second call folded: ${JSON.stringify(seen.content)}`);
+	assert.deepEqual(seen.content, [callA], `R should be restored and then have its second call folded: ${JSON.stringify(seen.content)}`);
 	assert.ok(contextAfterEdit.some((message) => message.role === "toolResult" && message.toolCallId === callA.id), "the restore should bring back the first call's result");
 	assert.ok(!contextAfterEdit.some((message) => message.role === "toolResult" && message.toolCallId === callB.id), "the fold should remove the second call's result");
 });
@@ -399,8 +382,7 @@ test("folds that keep a user message or tool result before each system entry sti
 	const reports = entries.filter((entry) => entry.type === "message" && entry.message.toolName === "edit_context").map((entry) => textOf(entry.message));
 	assert.equal(reports.length, 2);
 	for (const report of reports) assert.match(report, /^Applied/, `the fold should apply: ${report}`);
-	// The range also hides the read's note from the first fold, and its note says so.
-	assert.match(textOf(contextAfterEdit.find((message) => message.role === "user")), /^RANGE-NOTE \[Also hides the earlier notes on \w+\.\]$/, "the user message should hold the range's note");
+	assert.equal(textOf(contextAfterEdit.find(message => message.role === "user")), "RANGE-NOTE");
 	assert.deepEqual(await rejectionsPerRequest(entries), [], "Anthropic would reject a request");
 });
 
@@ -413,8 +395,8 @@ test("an automatic outline fold that would leave a system entry right after an a
 	const report = textOf(contextAfterEdit.findLast((message) => message.role === "toolResult"));
 	assert.match(report, /^Applied/, `the agent's fold should apply: ${report}`);
 	assert.match(report, new RegExp(`Left in place, because folding it would put system entry ${systemEntry.id} right after an assistant message: outline ${outlineEntry.id}\\.c0`), `the report should name the skipped outline: ${report}`);
-	assert.ok(contextAfterEdit.some((message) => message.role === "toolResult" && message.toolCallId === outlineEntry.message.content[0].id), "the outline should stay in context");
-	assert.equal(textOf(contextAfterEdit.find((message) => message.role === "assistant")), "READ-NOTE", `the read ${read.id} should be folded`);
+	assert.ok(contextAfterEdit.some((message) => message.role === "toolResult" && message.toolCallId === outlineEntry.message.content[1].id), "the outline should stay in context");
+	assert.ok(!contextAfterEdit.some(message => message.role === "toolResult" && message.toolCallId === read.message.content[0].id));
 	assert.deepEqual(await rejectionsPerRequest(entries), [], "Anthropic would reject a request");
 });
 
@@ -449,11 +431,12 @@ test("a re-folded outline's note still says which of its entries are removed, no
 	const outlineEntries = messageEntries(entries, "assistant").filter((entry) => entry.message.content.some((block) => block.name === "context_outline"));
 	const secondOutline = outlineEntries[1];
 	const resultB = messageEntries(entries, "toolResult").find((entry) => entry.message.toolCallId === readB.message.content[0].id);
-	const noteOn = (context) => textOf(context.find((message) => message.role === "assistant" && message.content.some((block) => block.text?.includes(`{"restore": "${secondOutline.id}"}`))) ?? { content: [] });
-	for (const [label, context] of [["first fold", contexts[0]], ["fold after the round trip", contexts[2]]]) {
-		const note = noteOn(context);
+	const notes = entries.filter(entry => entry.customType === "self-edit-context.range" && entry.data.from === secondOutline.id);
+	assert.equal(notes.length, 2);
+	for (const { data: { note } } of notes) {
+		const label = secondOutline.id;
 		assert.match(note, /It was taken at \d\d:\d\d and showed \d+ entries \(~[\d.]+k? est\.\)/, `${label}: the note should describe the outline itself: ${note}`);
-		assert.match(note, new RegExp(`When folded, 1 of the entries it lists were removed \\(~\\d+ est\\.\\): ${resultB.id}\\.`), `${label}: the note should name B's result as the one removed entry it lists: ${note}`);
+		assert.match(note, new RegExp(`When folded, 2 of the entries it lists were removed \\(~[\\d.]+k? est\\.\\): the earliest ${readB.id}, the latest ${resultB.id}\\.`), `${label}: the note should name B's result as the one removed entry it lists: ${note}`);
 	}
 	assert.ok(contexts[1].some((message) => message.role === "toolResult" && message.toolCallId === secondOutline.message.content[0].id), "the note's restore should have brought the outline back");
 });

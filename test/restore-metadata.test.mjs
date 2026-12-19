@@ -40,17 +40,18 @@ function assertOriginals(fixture) {
 
 test("an accepted range with metadata between a call and result previews and restores exactly after reload", () => {
   const fixture = sessionWithMetadata();
-  const operations = [{ foldRange: { from: fixture.holder, to: fixture.result, note: "RANGE-NOTE" } }];
+  const operations = [{ foldRange: { from: fixture.holder, to: fixture.result, note: "index", summary: "RANGE-NOTE" } }];
   const folded = fixture.run(operations);
   assert.match(textOf(folded.contextAfterEdit.findLast(message => message.role === "toolResult")), /^Applied/);
   const countBefore = folded.entries.filter(entry => entry.type === "context_edit").length;
-  const preview = fixture.run([{ restore: fixture.holder }], true);
+  const range = folded.entries.find(entry => entry.customType === "self-edit-context.range" && entry.data.note === "index");
+  const preview = fixture.run([{ restoreRange: range.id }], true);
   const previewReport = preview.contextAfterEdit.findLast(message => message.role === "toolResult");
   assert.equal(previewReport.isError, false, `a valid fold must remain previewable: ${textOf(previewReport)}`);
   assert.match(textOf(previewReport), /^Dry run, nothing applied/);
   assert.equal(preview.entries.filter(entry => entry.type === "context_edit").length, countBefore, "preview must append no edits");
   const planned = Number(textOf(previewReport).match(/(\d+) entr(?:y|ies) changed/)[1]);
-  const applied = fixture.run([{ restore: fixture.holder }]);
+  const applied = fixture.run([{ restoreRange: range.id }]);
   assert.match(textOf(applied.contextAfterEdit.findLast(message => message.role === "toolResult")), /^Applied/);
   assert.equal(applied.entries.filter(entry => entry.type === "context_edit").length - countBefore, planned, "apply must match the previewed restoration");
   assertOriginals(fixture);
@@ -74,7 +75,8 @@ for (const dryRun of [true, false]) {
     const folded = fixture.run([{ foldRange: { from: fixture.holder, to: fixture.result, note: "HIDDEN-ORPHAN" } }]);
     assert.match(textOf(folded.contextAfterEdit.findLast(message => message.role === "toolResult")), /^Applied/);
     const countBefore = folded.entries.filter(entry => entry.type === "context_edit").length;
-    const restored = fixture.run([{ restore: fixture.holder }], dryRun);
+    const fold = folded.entries.find(entry => entry.customType === "self-edit-context.range" && entry.data.note === "HIDDEN-ORPHAN");
+    const restored = fixture.run([{ restoreRange: fold.id }], dryRun);
     const refusal = restored.contextAfterEdit.findLast(message => message.role === "toolResult");
     assert.equal(refusal.isError, true, `an unmatched result must be refused: ${textOf(refusal)}`);
     assert.match(textOf(refusal), new RegExp(`^No edits applied, because result ${fixture.result} would lose its call`));

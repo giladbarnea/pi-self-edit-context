@@ -41,13 +41,14 @@ test("a new range after compaction stays fully restorable across a reload while 
   const foldedReport = first.contextAfterEdit.findLast(message => message.role === "toolResult");
   assert.equal(foldedReport.isError, false, `The new range must apply: ${textOf(foldedReport)}`);
   assert.match(textOf(foldedReport), /^Applied/);
-  assert.ok(first.contextAfterEdit.some(message => textOf(message) === "POST-COMPACTION-RANGE"), "The folded range needs its visible restore note");
+  const range = first.entries.find(entry => entry.customType === "self-edit-context.range" && entry.data.note === "POST-COMPACTION-RANGE");
+  assert(range, "The folded range needs its fit-time record");
   const symbols = JSON.parse(readFileSync(symbolsPath, "utf8"));
   const byId = new Map(first.entries.map(entry => [entry.id, entry]));
   const calls = [symbols.A1, symbols.A2].map(id => byId.get(id).message.content[0].id);
   assert.ok(!first.contextAfterEdit.some(message => message.role === "toolResult" && calls.includes(message.toolCallId)), "The folded results must actually leave context");
 
-  const second = runAgent("plan", "ORIGINAL-REQUEST: restore current work", { SCRIPTED_MODEL_PLAN: JSON.stringify([{ ops: [{ restore: "@A1" }] }]), SCRIPTED_MODEL_SYMBOLS: symbolsPath }, { session });
+  const second = runAgent("plan", "ORIGINAL-REQUEST: restore current work", { SCRIPTED_MODEL_PLAN: JSON.stringify([{ ops: [{ restoreRange: range.id }] }]), SCRIPTED_MODEL_SYMBOLS: symbolsPath }, { session });
   const restoreReport = second.contextAfterEdit.findLast(message => message.role === "toolResult");
   assert.equal(restoreReport.isError, false, `The persisted range must restore after reload: ${textOf(restoreReport)}`);
   assert.match(textOf(restoreReport), /^Applied/);

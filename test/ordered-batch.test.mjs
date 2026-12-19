@@ -25,7 +25,7 @@ const resultText = (context, callId) => context.filter((message) => message.role
 const callIds = (context) => context.flatMap((message) => (message.role === "assistant" ? message.content.filter((block) => block.type === "toolCall").map((block) => block.id) : []));
 
 test("one batch restores a folded entry and then replaces it, in a dry run and in applying its plan after a reload", () => {
-	const folded = runPlan([...READS, { ops: [{ foldRange: { from: "@A2", to: "@R3", note: "RANGE" } }] }]);
+	const folded = runPlan([...READS, { ops: [{ foldRange: { from: "@A2", to: "@R3", note: "index", summary: "RANGE" } }] }]);
 	assert.match(textOf(folded.reports[0]), /^Applied/, `the fold should apply: ${textOf(folded.reports[0])}`);
 	const editsBefore = editCount(folded.entries);
 
@@ -48,12 +48,12 @@ test("one batch restores a folded entry and then replaces it, in a dry run and i
 });
 
 test("an ID an earlier operation brings back is a valid target for a later one: restore an entry, then fold its call", () => {
-	const run = runPlan([...READS, { ops: [{ foldRange: { from: "@A2", to: "@R3", note: "RANGE" } }] }, { ops: [{ restore: "@A3" }, { fold: "@A3.c0", note: "A3-NOTE" }] }]);
+	const run = runPlan([...READS, { ops: [{ foldRange: { from: "@A2", to: "@R3", note: "RANGE" } }] }, { ops: [{ restore: "@A3" }, { fold: "@A3.c0", note: "A3-NOTE" }, { id: "@U", replacement: "new question" }] }]);
 	for (const report of run.reports) assert.match(textOf(report), /^Applied/, `every batch should apply: ${textOf(report)}`);
 	const after = run.contextAfterEdit;
-	assert.ok(after.some((message) => textOf(message) === "A3-NOTE"), "the restored call should be folded into its note");
+	assert.ok(run.entries.some(entry => entry.customType === "self-edit-context.range" && entry.data.note === "A3-NOTE"));
 	assert.deepEqual(resultText(after, run.callIdOf("A3")), [], "the fold should take the restored result with it");
-	assert.ok(after.some((message) => textOf(message) === "RANGE"), "the range note should stay");
+	assert.ok(!after.some((message) => textOf(message) === "RANGE"), "the range note should stay outside the context");
 });
 
 for (const dryRun of [true, false]) {

@@ -89,7 +89,8 @@ test("applying edits folds earlier reads after the earliest change into a short 
 	assert.ok(hasResult(afterEdit, earlyRead), "the read before the earliest change must stay, or the cache break moves earlier");
 	assert.ok(!hasResult(afterEdit, lateRead), "the read after the earliest change should be folded");
 	const note = `[Read message ${user}, characters 5–${characters.length - 1}. {"restore": "${lateRead.id}"} brings it back.]`;
-	assert.ok(afterEdit.some((message) => message.role === "assistant" && JSON.stringify(message.content) === JSON.stringify([{ type: "text", text: note }])), `the late read should leave exactly its note: ${JSON.stringify(afterEdit.filter((message) => message.role === "assistant").map(textOf))}`);
+	assert.ok(entries.some(entry => entry.customType === "self-edit-context.range" && entry.data.note === note));
+	assert(!afterEdit.some(message => textOf(message) === note));
 	for (const context of [afterEdit, contextAfterEdit]) {
 		const calls = context.flatMap((message) => (message.role === "assistant" ? message.content.filter((block) => block.type === "toolCall").map((block) => block.id) : []));
 		const results = context.flatMap((message) => (message.role === "toolResult" ? [message.toolCallId] : []));

@@ -32,7 +32,7 @@ Then ask the agent to fit its context. It has three tools and a skill; there are
 ## Fold, don't forget
 
 - **Edits, not deletions:** they change what Pi sends from the next request on. The session file keeps every original, and edits survive resume.
-- **Every fold leaves a note:** removed entries stay under a visible note, and `restore` brings any of them back, even after folds and restores are mixed.
+- **Fold without filler:** keep a note for future curators, and leave a summary in the conversation only when it helps the agent. Restore one entry or the whole range.
 - **Costs shown up front:** a dry run reports the tokens freed and how much prompt cache the edit rewrites, then applies as that exact plan.
 - **Refuses broken requests:** an edit that would orphan a tool call or result, or break Anthropic's message order, changes nothing and names the entry at fault.
 
@@ -50,11 +50,12 @@ Not a way to erase secrets: the session file still holds them.
 
 `edit_context` operations, by ID from the outline:
 
-- **`{id, replacement}`:** replace an entry or a thinking or text block; `null` removes it.
-- **`{fold: callBlockId, note}`:** a tool call and its result become one note.
-- **`{foldRange: {from, to, note}}`:** a stretch of entries becomes one note.
+- **`{id, replacement}`:** replace an entry, thinking or text block with text, or remove it with `null`. For a call block, use `replacement: {arguments: {...}}` to edit its arguments without running it.
+- **`{fold: callBlockId, note}`:** remove a call and its result. Other blocks stay.
+- **`{foldRange: {from, to, note, summary?}}`:** fold the visible editable entries between the two IDs, inclusive. The note indexes the fold for curators. Only the optional summary replaces content in the conversation. To summarize just one entry, replace it.
 - **`{dropThinking: {before, except?}}`:** drop older thinking blocks.
-- **`{restore: entryId}`:** bring back the stored original.
+- **`{restore: entryId}`:** bring back the stored original and any tool partners, not the rest of a fold.
+- **`{restoreRange: foldId}`:** restore a fold’s original members. Get the fold ID from `context_outline({removed: true})`.
 
 Add `dryRun: true` to preview; `{apply: planId}` commits that plan. Each result renders in the transcript as a compact table.
 
@@ -78,8 +79,8 @@ It has two modes: one for an agent with a bounded task, and one for an always-on
 
 - **Native edits:** queued edits return from Pi's `turn_end` as `context_edit` entries. Pi validates them and rebuilds the running agent's context.
 - **Honest sizes:** the outline's header is Pi's own meter. Entry sizes are estimates at ~4 characters per token, counting only what Pi sends to the current model, so another model's thinking costs 0.
-- **Stale outlines fold themselves:** an apply folds older outlines and reads that lose the prompt cache anyway, each leaving a restorable note.
-- **Range bookkeeping** lives in a `self-edit-context.range` session entry the model never sees, so folds survive a reload.
+- **Stale outlines fold themselves:** an apply folds older outlines and reads that lose the prompt cache anyway.
+- **Fold membership and notes** live in `self-edit-context.range` records, outside the conversation. They survive a reload. The original tool invocation remains part of the transcript.
 
 ### Works well with
 

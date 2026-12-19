@@ -93,7 +93,7 @@ test("dropThinking leaves the inherited call untouched and restores the changed 
 
 test("range restore trails survive reload beside the inherited unmatched call", () => {
   const fork = forkedSession();
-  const folded = runOperations(fork, [{ foldRange: { from: fork.user, to: fork.result, note: "CHILD-RANGE" } }]);
+  const folded = runOperations(fork, [{ foldRange: { from: fork.user, to: fork.result, note: "index", summary: "CHILD-RANGE" } }]);
   assert.match(textOf(folded.contextAfterEdit.findLast(message => message.role === "toolResult")), /^Applied/);
   assert.ok(folded.contextAfterEdit.some(message => textOf(message) === "CHILD-RANGE"));
   assert.ok(!SessionManager.open(fork.session).buildSessionProjection().entries.find(entry => entry.sourceEntry.id === fork.result).messages.length);
@@ -110,7 +110,8 @@ test("restoring a fold over the inherited call brings its original unmatched for
   const folded = runOperations(fork, [{ foldRange: { from: fork.parentUser, to: fork.inherited, note: "PARENT-SNAPSHOT" } }]);
   assert.match(textOf(folded.contextAfterEdit.findLast(message => message.role === "toolResult")), /^Applied/);
   assert.ok(!SessionManager.open(fork.session).buildSessionProjection().entries.find(entry => entry.sourceEntry.id === fork.inherited).messages.length);
-  const restored = runOperations(fork, [{ restore: fork.parentUser }]);
+  const range = folded.entries.find(entry => entry.customType === "self-edit-context.range" && entry.data.note === "PARENT-SNAPSHOT");
+  const restored = runOperations(fork, [{ restoreRange: range.id }]);
   const report = restored.contextAfterEdit.findLast(message => message.role === "toolResult");
   assert.equal(report.isError, false, `the original inherited snapshot must restore: ${textOf(report)}`);
   assertOriginalsRestored(fork);
@@ -133,13 +134,15 @@ for (const reuseCallId of [false, true]) {
 test("an originally unmatched call that is now paired must not lose its current result", () => {
   const fork = forkedSession({ reuseCallId: true });
   const manager = SessionManager.open(fork.session);
+  // No intervening user message: otherwise Pi closes the inherited turn before the result.
+  manager.appendContextEdit(fork.user, null);
   manager.appendContextEdit(fork.assistant, null);
   const before = readFileSync(fork.session);
   const run = runOperations(fork, [{ foldRange: { from: fork.result, to: fork.boundary, note: "NOT-SAFE" } }]);
   const refusal = run.contextAfterEdit.findLast(message => message.role === "toolResult");
   assert.equal(refusal.isError, true, `a currently paired call cannot be excused by its original state: ${textOf(refusal)}`);
   assert.match(textOf(refusal), new RegExp(`call ${fork.inherited}\\.c0 would lose its result`));
-  assert.equal(run.entries.filter(entry => entry.type === "context_edit").length, 1, "the refused edit must add nothing to the native prior edit");
+  assert.equal(run.entries.filter(entry => entry.type === "context_edit").length, 2, "the refused edit must add nothing to the native prior edits");
   assert.ok(readFileSync(fork.session).subarray(0, before.length).equals(before));
 });
 

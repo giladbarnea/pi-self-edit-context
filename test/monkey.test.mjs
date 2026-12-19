@@ -78,7 +78,7 @@ for (const seed of SEEDS) {
 		const prompt = entries.findIndex((entry) => entry.type === "message" && entry.message.role === "user");
 		assert.ok(entries.slice(prompt).some((entry) => entry.type === "message" && entry.message.role === "system"), `the monkey should leave mid-turn system entries ${where}`);
 		assert.deepEqual(await rejectionsPerRequest(entries), [], `Anthropic would reject a request ${where}`);
-		// Restore trails: after every batch, not only after the final full restore, each removed entry is under a visible note.
+		// Restore trails: after every batch, not only after the final full restore, each removed entry has fit-time metadata.
 		assert.deepEqual(uncoveredPerRequest(entries), [], `a removed entry lost its note ${where}`);
 
 		const calls = editCalls(entries);

@@ -52,13 +52,15 @@ const EDIT_RECEIPT = new RegExp(
 		String.raw`(\d+) entr(?:y|ies) changed\. (Frees|Adds) ${SIZE} est\. tokens \(${SIZE} → ${SIZE}\)\. ` +
 		String.raw`Earliest change: ${ENTRY_ID}, entry \d+ of \d+; ${SIZE} est\. tokens from there on are reprocessed without the prompt cache once\. ` +
 		String.raw`(?:Every tool call still has its result|All previously paired calls and results stay together)\.` +
-		String.raw`(?: Also folds (\d+ earlier (?:outline|read)s?(?: and \d+ earlier (?:outline|read)s?)?) after the earliest change \(${BLOCK_ID}(?:, ${BLOCK_ID})*\), at no extra cache cost; each leaves a note on how to restore it\.)?` +
+		// Block IDs hold periods, so the implied effects end only where the next sentence of the receipt begins.
+		String.raw`(?: Implied effects: (.+?)\.(?= Also folds| Left in place| Per operation| To apply|$))?` +
+		String.raw`(?: Also folds (\d+ earlier (?:outline|read)s?(?: and \d+ earlier (?:outline|read)s?)?) after the earliest change \(${BLOCK_ID}(?:, ${BLOCK_ID})*\), at no extra cache cost; each leaves a (?:fit-time note|note on how to restore it)\.)?` +
 		String.raw`(?: Left in place, before the earliest change: ((?:outline|read) ${BLOCK_ID} \(${ANY_SIZE} est\.\)(?:, (?:outline|read) ${BLOCK_ID} \(${ANY_SIZE} est\.\))*); folding one would move the cache break back to it\.)?` +
 		String.raw`((?: Left in place, because folding it would put system entry ${ENTRY_ID} right after an assistant message: (?:outline|read) ${BLOCK_ID}\.)*)` +
 		String.raw`(?: Per operation, each measured alone(?: unless marked after the operations before it)?: (.+?)\.)?` +
 		String.raw`(?: To apply exactly this, call edit_context with \{"apply": "plan-\d+"\}\.)?$`,
 );
-const OPERATION_PART = new RegExp(String.raw`^(fold|restore|foldRange|dropThinking|remove|replace) .+? ${SIZE}( after the operations before it)?$`);
+const OPERATION_PART = new RegExp(String.raw`^(fold|restore|restoreRange|foldRange|dropThinking|remove|replace) .+? ${SIZE}( after the operations before it)?$`);
 
 /** @example tokensOf("3.9k") === 3900; tokensOf("89") === 89 */
 function tokensOf(size: string): number {
@@ -106,7 +108,7 @@ export function outlineTable(text: string): Table | undefined {
 	if (text === NONE_REMOVED) return { summary: [{ text: "no entries removed by edits" }], rows: [] };
 	const [first = "", ...rest] = text.split("\n");
 	const removedHeader = REMOVED_HEADER.exec(first);
-	if (removedHeader) return removedTable(Number(removedHeader[1]), rest);
+	if (removedHeader) return removedTable(Number(removedHeader[1]), rest.filter(line => !line.startsWith("Fold ")));
 	const header = OUTLINE_HEADER.exec(first);
 	if (!header) return undefined;
 	const [, wholeCount, wholeSize, stretchCount, stretchSize, from, to, contextCount, contextSize, removed, meter, collapsed] = header;
@@ -222,7 +224,8 @@ function foldedKinds(kinds: string[]): string {
 export function editTable(text: string, args: Record<string, unknown>): Table | undefined {
 	const receipt = EDIT_RECEIPT.exec(text);
 	if (!receipt) return undefined;
-	const [, dryRun, , , changed, direction, , before, after, reprocessed, autoFolds, leftBefore, leftSystem, breakdown] = receipt;
+	const [, dryRun, , , changed, direction, , before, after, reprocessed, implied, autoFolds, leftBefore, leftSystem, breakdown] = receipt;
+	const impliedEffects = implied?.split("; ") ?? [];
 	const operations = operationRows(breakdown, args.operations);
 	if (!operations) return undefined;
 	const autoCount = [...(autoFolds ?? "").matchAll(/(\d+) earlier/g)].reduce((total, match) => total + Number(match[1]), 0);
@@ -237,6 +240,7 @@ export function editTable(text: string, args: Record<string, unknown>): Table | 
 		columns: ["change", "count", "alone, est.", ""],
 		rows: [
 			...operations,
+			...(impliedEffects.length > 0 ? [[{ text: "implied", token: "muted" as const }, { text: String(impliedEffects.length) }, { text: "with the above", token: "dim" as const }, { text: impliedEffects.join("; "), token: "muted" as const }]] : []),
 			...(autoFolds ? [[{ text: "auto-fold", token: "muted" as const }, { text: String(autoCount) }, { text: "not given", token: "dim" as const }, { text: autoFolds.replaceAll("earlier ", ""), token: "muted" as const }]] : []),
 			...(leftKinds.length > 0 ? [[{ text: "left in place", token: "muted" as const }, { text: String(leftKinds.length) }, { text: "not folded", token: "dim" as const }, { text: foldedKinds(leftKinds), token: "muted" as const }]] : []),
 		],
