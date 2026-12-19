@@ -1,187 +1,166 @@
 ---
 name: fit-context
-description: Use when editing an agent’s context window to decide what to keep in full, edit, fold, or restore. Applies to the current session or a parent session edited from a fork.
+description: Use when fitting a Pi agent’s context window. Decide what to keep, replace, remove or restore in your own session or a target session you are curating from a fork.
 ---
 
-# How to edit an agent’s context
+# Fit an agent’s context window
 
-## Mental models
+**Decide what the agent needs to know before deciding which Messages to keep.** The curator prepares the fit. The runtime agent works from the resulting Window. They can be the same agent.
 
-An `edit_context` entry and a `compaction` entry both mark the boundary between context windows. There may be significant entry overlap between the active window and its predecessor, but nevertheless, this is how it should be thought of.
-Therefore, a session's JSONL is a stack of 1 or more context windows.
+A fit must pass two checks:
 
-This skill has two modes, where one is a superset of the other. The modes control the search space magnitude, not the DoD.
-A. Perform the instructions of the skill up to a sensible depth of unfolds (unrolling an `edit_context` entry), not to the very bottom.
-B. Recursively unfold the entire context window completely, then perform the skill recursively on each one, in a map-reduce fashion.
+- **Recall:** Can the agent still tell what happened, who decided what, why, what changed and what remains open?
+- **Precision:** What could you remove or shorten without weakening that understanding?
 
-**Mode `A`:** The default. Typically done to agents with a bounded purpose and a DoD, no matter how large the task. Boosts the context window’s quality & focus, and with a bit of luck, can save a few dollars (or not, which is fine, because the quality & focus are more important).
-Because it's for agents with a bounded task, it tackles a different problem than `B`. Such agents haven't seen enough many millions of tokens of widely variable subjects, events and evolution of a domain and project over weeks and months. They have seen somewhere between a few hundred thousand tokens to a couple of millions, and the subject variability is much narrower. So they have a smaller potential to lose focus. But their performance _does_ get progressively reduced starting from around ~600k. They also have another concern that ever-running agents don't: they need enough runway to finish the task (and not more). The concept of 'runway' doesn't apply to ever-running agents because they have no DoD; instead, the framing is ever-runners require repeated maintenance to keep airborne.
+A Message earns its place by what it contributes, not by its age, size, topic or survival through an earlier fit.
 
-**Mode `B`:** Typically done to ever-running, no DoD agents. The JSONL needs >3-4 context windows. Optimizes to curate the context window with quality and focus. By design, doesn't save costs. Naturally much more time than `A`, and whereas `A` fans out to somwhere between one to a couple of context of windows (low single digits), `B`'s search space is an order of magnitude larger. Therefore, `B` runs `A`'s in a figurative for-loop.
+## Choose the search space
 
-The thing with fitting bounded task context windows (`A` mode) is to roughly maintain this abstract state:
-```A healthy context window of an `A`-type agent with a bounded task, in broad strokes
-[Base context like onboarding, situation and task: kept in full, loud and clear]
-[Subtask-1 done: folded to keep only and all information related to it that is relevant and consequential to the current subtask]
-[Subtask-2 done: folded to keep only and all information related to it that is relevant and consequential to the current subtask]
-[Subtask-3 in progress: kept in full, loud and clear, minus obvious noise]    <- agent is here at this moment
-// Subtask-3 is not the last, it's just where the agent is at right now.
-// ...[Subtask-N]...
-// [Done]
+The modes change how far you search, not the standard for the result.
+
+| Mode | When | What to inspect |
+|---|---|---|
+| A | Default for a bounded task | The current Window, the first and up to four recent predecessors |
+| B | Default for an ever-running agent with several Windows | All Windows, comparing what carried forward and what changed |
+| C | Only when the user requests it for an ever-running agent | Every Message across the History, including originals that earlier fits replaced or removed |
+
+For an ever-running agent, aim to start a fit at about 60–65% of its context limit. Finish a coherent step first if that takes it to about 70%. Announce a routine fit before and after, without waiting for approval. When possible, start within 30 minutes of the last turn while the prompt cache is warm.
+
+**Soft targets for the resulting Window:** 150–300k tokens for an ever-running agent, 100–300k for a bounded task. Leave room to finish the task. Do not pad a small Window or sacrifice necessary evidence to meet a target. Optimize for quality first, then elapsed time, then cost.
+
+**Reading budget per small fresh agent:** aim for 150k input tokens, including shared material. Allow up to 300k to preserve continuity. Use high or extra-high thinking. Give each agent one task and the relevant parts of this skill.
+
+## What you are fitting
+
+- **History:** the session’s original Entries in order, with their edits and current visibility. Follow the active branch. If you inspect other branches, distinguish alternatives from decisions on the active branch.
+- **Window:** what the model sees at a point in time. A compaction or a batch of context edits starts a new Window. Consecutive Windows can share most of their Entries.
+- **Entry:** one session record. A conversation Entry can contain several **Messages**. Here a Message is a content block, such as text, a tool call, a tool result or thinking. Keep its source Entry ID and block position.
+- **Chain:** one Entry or several that only make sense together, such as a call and its result or the steps of one small act.
+- **Chapter:** a run of Entries with one intent. It moves one or more Arcs forward. You can identify a Chapter before you know its Arcs. Assign it to every Arc it serves once you know them.
+- **Arc:** a story with an intent. It can pause, return, overlap other Arcs and span Windows. A tangent forks from an Arc. A detour is a tangent that merged back into it.
+- **Bout:** a maximal run of tool calls, results and interim agent text between a user message and the agent’s reply. This is a structural boundary, not a claim that everything inside serves one intent.
+
+A **MADSAFE item** captures Meaning, Actions, Decisions, State, Assumptions, Feedback or the Evolution of any of these. Record the item with its source IDs. Distinguish the user’s words, observed results and the agent’s inferences.
+
+Judge **relevance** and **signal** separately. Relevance asks how much something advances a particular goal. Signal asks how much useful information it contains about a particular subject. A precise API reference can have high signal about the API and little relevance to the agent’s next decision.
+
+## Prepare once, in every mode
+
+1. Establish the target’s mission, responsibilities, current work and constraints. Identify the target session and the branch and last Entry you are working from.
+2. Run `/compact` in a **throwaway fork of the target**, not the target itself. Give it these instructions:
+
+   > Give the oldest chapters the same care as the newest: keep each user decision in their exact words, who decided it, and its reason or evidence, and list in order the moments that changed your understanding.
+
+   Save the summary privately and close the fork. Use it for orientation. It cannot establish what was already missing from the fork’s Window.
+3. Map the search space before reading it in depth. Use `context_outline` for visible Entries and block IDs. Use `context_outline({removed: true})` for removed Entries and fold IDs. Save large outlines privately and read them in parts or distribute them. Read the full content you intend to change, not just an outline or a clipped preview.
+
+### Work from the files on disk, not their copies in the window
+
+A file read into the window is a copy, and copies go stale. Base every decision about a file read on the file as it is on disk now. Skills and their references are files too, and so is a file read through `cat` or any other command, not only the built-in `read` tool.
+
+If the file is gone or moved, say so in the note.
+
+Mark a refreshed copy as current. Preserve a historical difference when it explains a decision or a change in a MADSAFE item.
+
+## Decide what deserves space
+
+**Foundation and current work.** Keep the foundation in full once, including the current contents of essential resources, not just their paths. Keep the actual task, constraints, evidence, decisions, failures, unfinished work and next checks. A progress summary cannot replace them.
+
+**The user’s words come first.** Preserve them verbatim or nearly so. Keep enough of the preceding exchange to interpret a short answer. For “Yes, but only on resume,” keep what would resume. Identify who actually wrote the text. Other agents and programs also use the user channel.
+
+Trim repeated wrappers without losing the distinct payload. For example, trim Plannotator Inbox wrapper boilerplate to their 20% minimum.
+
+**Replies to the user come next.** These may be tool calls rather than text replies. Preserve what the agent actually communicated. Remove interim updates that the final reply repeats.
+
+**Tool calls and results.** Inspect both sides. A call may contain the only record of an action. A result may contain the only evidence that it failed. Keep the difference between a proposal, an attempt and a confirmed outcome. Remove execution details that no longer explain a decision. For mixed content, retain precise supporting passages rather than paraphrasing them by default.
+
+**Repetition.** Prefer the last complete occurrence. Search for distinctive terms, variants and synonyms across the search space. Inspect up to 500 characters on each side of a match, then read strong candidates in full. A changed number, qualification or reversal is not a duplicate. When a detour merged back, check what the original Arc already carries before keeping the same information twice.
+
+**Thinking.** Exclude thinking from the evidence. Remove it by default. Account for the blocks by ID without passing their contents to classifiers.
+
+**If you decide to keep a Message unchanged, keep or restore the original Message. Do not reproduce its content in a note or summary instead.**
+
+## Mode A: fit a bounded task
+
+Compare each preceding Window with the one after it. Start with the two most recent predecessors, if available. Stop when you see repetition. Look back another Window when you find consequential gaps, up to four predecessors. Always inspect the first Window for the foundation.
+
+The curator does this directly if it fits. Otherwise, assign each portion to a large fork at medium thinking. Each returns the consequential differences and proposed edits with source IDs. The curator reconciles them against current work.
+
+Keep what later steps depend on from finished Chapters. Fold the rest. Then [compile and verify](#compile-and-verify).
+
+## Mode B: follow Arcs across Windows
+
+1. The curator maps all Windows. Give each large fork a group of Windows and the target’s mission. Use the curator’s thinking level, at least high.
+2. Each large fork runs Mode A on its group, with large forks at medium thinking for the reading. Reuse the preparation. Return the group’s findings and proposed edits, not separate applied fits.
+3. The curator follows Arcs across groups. Resolve contradictions, recover consequential omissions and keep the resources needed when recurring Arcs return. Then [compile and verify](#compile-and-verify).
+
+With many Windows, first separate repeated Entries from changed versions. Small fresh agents can index repeats and compare versions. A dozen edits to individual Entries need not generate a dozen full rereads. Preserve the first evidence, later corrections and the user decisions that explain the changes.
+
+## Mode C: rebuild from History
+
+**Classify in the context of each Arc. Select in chronological order.** A shared Chapter needs a judgment for each Arc it serves, but each Message gets only one final decision.
+
+The curator owns the Arc classes, the knowledge to preserve and the final batch. Each parallel step uses a new set of small fresh agents.
+
+1. **Flatten.** The curator’s script reads the session JSONL. Produce the History and the current Window. For each original, distinguish unchanged, replaced and removed content from content excluded by compaction. Show the current replacement alongside its source. Keep the mapping to the target’s IDs.
+2. **Identify Chapters.** Split the History into slightly overlapping **Chunks**. One small fresh agent per Chunk returns a list of Chapters: Entry ranges, intent, outcome and the user’s exact steering words. Mark boundaries cut by the Chunk. Do not classify Chapters yet.
+3. **Identify Arcs.** The curator reads all Chapter lists and the fork summary. Join Chapters split at Chunk boundaries and remove overlap. Assign each Chapter to every Arc it serves. Return each Arc’s role, Chapters and source IDs.
+
+   **Foundation** defines the mission. **Supporting** advances it. **Current** is the work in focus or a direct dependency. A **tangent** takes a different direction. A **recurring** Arc has returned several times and is likely to return again.
+
+4. **Classify.** Give each small fresh agent one or more whole Arcs that fit. Split only oversized Arcs. For each split, give the agents different consecutive Chapters in full and the same chronological summary of the whole Arc.
+
+   Each agent judges each Chapter against its Arc and each Chain against its Chapter. Use **Keep** for relevant, high-signal content, **Trim** for mixed content, **Extract** for a few useful passages in noise and **Remove** for irrelevant material. These guide extraction, not final edits. For a shared Chapter, the most protective judgment wins in that order.
+
+   Return each Message’s MADSAFE items with source IDs, or an explicit empty result when it contributes nothing. The curator checks coverage against the History.
+
+5. **Reconcile.** The curator combines the classifications into the knowledge the runtime agent needs. Merge equivalent items, retain corrections and their reasons, connect dependencies across Arcs and choose the sources that must carry each item. Do this globally so two agents cannot each remove a fact because the other saw a copy.
+6. **Select.** Divide the History into contiguous, non-overlapping **Parts**, with boundaries between Bouts. Give each small fresh agent one Part, the reconciled knowledge and the whole-Window target. Only readers of contiguous Parts may propose ranges.
+
+   For each Message, ask what would be lost without it. Return exactly one decision: **Keep** its current state, **Replace** its content, **Remove** it or **Restore** the original. Keep includes leaving an already removed Message out. The curator checks for missing or duplicate decisions.
+
+7. **Compile.** The curator’s script takes the current Window, History and decisions. Produce one ordered batch and its candidate Window. Check every range against the full Window. Return any disputed range to a reader of the contiguous Part. Do not apply the batch yet.
+8. **Evaluate.** One large fresh agent reads the candidate and the reconciled knowledge, not the earlier agents’ decisions. Check every item against the candidate for omissions and distortions. Check every surviving Message against the knowledge for unnecessary content. Inspect original evidence when needed. Return one verdict with the discrepancies and their sources.
+9. **Finalize.** The curator resolves the discrepancies. Recompile and verify the corrected candidate before applying it.
+
+## Compile and verify
+
+Translate decisions into operations only where content must change. Use IDs from the target. Fork IDs can differ: match inherited content, then use order and neighboring Entries to resolve duplicates. Reject ambiguous matches.
+
+### A note and a summary have different readers
+
+- **`note` is for future curators.** Index what the fold contains so they can judge whether to restore it. For a recurring Arc, end with a specific “Restore when …” condition. The fold does not insert the note into the runtime conversation.
+- **`summary` is for the runtime agent.** Give the consequential takeaway, not an index. Omit it when nothing needs to survive in the Window. To summarize a single Entry, replace it.
+
+For a range of investigation calls:
+
+```text
+note: Index lookup trials and timings. Restore when profiling search again.
+summary: Searching by modification time avoided reading every transcript. Only the selected session still needs a full read.
 ```
-So in that sense it's quite simple. <Full base>, ...<folded past done steps>, <full current steps>.
 
-With `B`, this is a little more complicated because:
-- Work-topics don't progress linearly. It's not a DAG. They repeat and alternate arbitrarily.
-- Work-topics affect each other arbitrarily and dynamically, and can relate in more ways to each other: may shed light on the current work-topic / contradict, etc, arbitrarily.
+### Check the actual effects, not just the targets
 
-I've used "work-topics" and not "subtasks" intentionally: "subtasks" is the wrong word because it's directional, and is too granular anyway for `B`-type JSONL’s.
+- `fold` removes a tool call and its result together. Keep other Messages in the Entry intact. Editing a call’s arguments does not execute it. Do not invent an exchange.
+- `foldRange` covers **every visible editable Entry from `from` through `to`, inclusive**. Inspect that span in the full Window as it will stand at that operation, not in an Arc-filtered list. Flag unexpected members and split the range around anything that must stay. Do not split a tool exchange.
+- `restore` takes an Entry ID and restores the original Entry and its tool partners. `restoreRange` takes a fold ID and restores the original members. Neither is an individual Message restore. If you need one original Message, account for its siblings and reapply their intended edits in the same batch.
+- An Entry excluded by compaction is not a removed Entry. An ordinary restore cannot reach it. If essential information exists only there, flag the gap. Distinguish a sourced summary from a restored original. Do not move the cutoff to recover it as part of an ordinary edit.
+- **A conflict is an error.** If an operation targets an Entry an earlier operation removed and it is still absent, stop and name both operations. Reorder, withdraw or return the conflicting proposal for correction. Never silently skip or merge it. An explicit restore followed by a replacement is valid.
 
-Therefore:
-```A healthy `B`-type context window of an ever-running agent, in broad strokes
-[Base context like onboarding, situation and responsibility: kept in full, loud and clear]
-[Work-topic-1 now-irrelevant: folded to a clear placeholder bead.]
-[Work-topic-2 now-partially-relevant: folded dynamically to keep only and all the information in it that is relevant and consequential to the current subtask. Some entries totally folded, some summarized, some kept in full.]
-[Work-topic-1 second appearance, similarly-now-irrelevant: folded to a clear placeholder bead.]
-[Work-topic-3 mostly-relevant-but-not-core: folded more lightly and dynamically to keep only and all the information in it that is relevant and consequential to the current subtask. Some entries totally folded, some summarized, some kept in full.]
-[Work-topic-4 now-irrelevant, but contains 1-2 important entries, some may not directly belong to it in the first place (like a file, discovery, Skill, etc): folded to a clear placeholder bead, except the important entries which are kept in full]
-[Work-topic-5 now-irrelevant, but contains information that directly affects Work-topic-3, which _is_ important: folded to a clear placeholder bead, except the important entries which are kept in full]
-[Work-topic-4 second appearance, similarly-not-irrelevant, this time contains no important entries: folded to a clear placeholder bead.]
-// ...This goes on arbitrarily...
-[Work-topic-N in focus: kept in full, loud and clear, minus obvious noise]    <- agent is here at this moment
-/// ...Life will go on, old and new work-topics will come and go, and the "healthy" context window will take the shape of the agent's current work-topic focus.
-```
+Check tool pairing, message order, unchanged user wording, refreshed files against disk, and the actual content of the foundation and current work. Inspect the implied effects. Check both recall and precision. Report estimated tokens removed, replaced and added by topic. Distinguish estimates from provider usage.
 
-## How-to
+## Apply one batch
 
-### First, in a throwaway fork: a compaction summary
+**Default: the target runs `edit_context`.** Preview the batch with `dryRun: true` in the target. Check the effects, including automatic folds of earlier outlines and reads. Apply the exact plan with `{apply: planId}`. A running agent cannot edit its own in-flight message. The next request rebuilds the prompt cache from the earliest change.
 
-Fork the target session and run `/compact` (TUI or programmatically) in the fork with these instructions:
+**Option: apply to a stopped agent.** Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
 
-> Give the oldest chapters the same care as the newest: keep each user decision in their exact words, who decided it, and its reason or evidence, and list in order the moments that changed your understanding.
+1. Prepare and test on a copy while the target remains available. Agree on a bounded pause.
+2. After a completed turn, stop the target cleanly. Read the pane and verify the foreground process is the shell. Check for another writer.
+3. Compare the stopped file’s fingerprint with the checked snapshot. If it changed, recompile against the stopped file and verify all newer work survives. On an incompatible change, stop the apply.
+4. Use a verified backup, append only the checked records and verify the reloaded Window against the preview. Never substitute the old copy for the live file. If you use `jsonl-toolkit`, compile with `session.operations(operations)` and inspect `change.check().context` and `change.effects` before `change.apply()`.
+5. Confirm the shell is still in front before reopening the same session. A command sent to a running Pi becomes a user message. Verify the session and its dependencies after restart.
 
-Save the resulting compaction summary to a file, then close the fork. It gives one view across the whole session, which fold notes written per chunk cannot. Then edit the target session as below.
+An edit does not start the next turn. When the agent should continue, give it the saved fork summary and the step in progress:
 
-### Mode `A`
-
-> Search space: the active context window, the first window for foundation, and 2–4 windows immediately before the active one, as available. Start with the two most recent preceding windows. Compare each earlier window with the one after it. Repetition favors stopping at two or three. Relevant new or surprising information favors looking one window further back, up to four, if the curator has room.
->
-> Lay out the search space flatly before diving in. If the curator can do it all directly within its current context window, it should. If its current context window is not sufficient, fan out to forks (map-reduce) of high-tier AI models with `medium` thinking level to cover the search space. Curator synthesizes.
-
-> "High-tier" AI models, as of Nov 2026, are OpenAI’s GPT-6.1 Sol, Anthropic’s Opus 5.5, or equivalents.
-
-#### Establish the scope
-
-Identify the agent’s current task, standing and core responsibilities.
-
-Map the major chapters across search space. A chapter can return after a gap. Include short entries.
-
-For each chapter, note what category each entry belongs to:
-
-1. Entries hiding relevant information in noise.
-2. Entries that are pure noise.
-3. Entries that are somewhat relevant or more, with not much noise.
-
-#### Choose what to keep, edit or fold
-
-A chapter is a unit of understanding.
-
-**1. Foundation: keep it in full, once**
-
-Keep the knowledge on which later knowledge and decisions are built. Depending on the job, that may include project onboarding, wider circumstances, responsibilities, tasks, and the user’s expressed intentions, whether pertaining to the project or elsewhere. The source might be a skill, document, source file, script or configuration. These are examples, not a fixed reading list.
-
-Check what exists now on disk, not only what the agent originally read. It or another agent may have created or revised a foundational resource since onboarding. Put its full current contents in the edited window, not just a path or summary. Mark refreshed snapshots as current. Keep meaningful differences from a prior version when they explain a decision.
-
-**2. Recurring domains: keep the main resources live**
-
-Keep the current resources needed whenever the domain returns. Fold past chapters that are no longer needed in full. Write the note, then append a line that reads like a skill description. In the note, give enough context to recognize the topic. In the last line, name a specific condition for restoring that chapter.
-
-Example fold note:
-
-> The user complained the Rust editor opened slowly. Sorting the project menu by transcript modification time let the editor stop parsing every open transcript in full. Only the edited session’s fork family still needs full reads.
->
-> Restore when working again on the editor’s performance.
-
-**3. Signal buried in noise: edit the entry. Keep the signal in full**
-
-Remove irrelevant passages. Do not summarize the useful part. Judge the amount of noise as well as its share of the entry. A 1:4 signal-to-noise ratio is a cue to inspect, not a requirement. In a 60k-token result with 20k of signal, remove the 40k of noise. Even a 100k-token result with 50k of signal can justify an edit.
-
-Cases range from accidental context bombs to large payloads that are genuinely mostly signal, to very small relevant payloads, and anything in between. Size alone does not make content noise.
-
-**4. Unambiguous noise: fold it with a short note**
-
-There is no signal to extract. Leave a note of about ten words that names the folded bout's intent and its outcome. A toy example: an agent searches many locations for the active configuration file. Once it finds the file, the earlier misses have no bearing on its work. “Search misses before locating the active configuration file.”
-
-Real world cases are often more grey area, so use common sense.
-
-**5. Closed detours: ask yourself what depended on them**
-
-If later work relied on the detour, retain its outcome, reason and lasting consequence richly. Keep enough evidence and qualifications to explain the later decision. Fold the execution history. On the other hand, if the detour served a bounded purpose and changed nothing that followed, leave only a short closure note.
-
-**6. Current work: keep the real content in full**
-
-Keep the latest chapter’s task, constraints, decisions, evidence, failures, unfinished work and next checks. Do not replace them with a progress summary. Remove individual unambiguous-noise entries as well as in-entry noise and repetition without changing the useful content.
-
----
-
-## Mode `B`
-
-> Search space: All context windows in the JSONL, from the first to the current. Lay out the search space flatly before diving in. The curator necessarily can not do it all directly within its current context window. Curator forks itself to high-tier AI models with the same thinking level as the curator (>= `high`), and _each of its forks_ performs `A` on its share of the context windows: they fan out _themselves_ in turn to high-tier `medium`-thinking forks to cover the search subspace. Curator-fork synthesizes its forks' results. Main curator then synthesizes the results of all curator-forks. It's a two-level map-reduce operation.
-
-### Edge cases: more than 10 meaningful context windows
-
-I haven't figured out the best way to tackle such a case, but forking the curator dozens of times in parallel, recursively forked further, is too expensive and the returns much diminished.
-The method will have to trade off something, I'm just not sure what yet.
-The tradeoff can be somewhat minimized if navigated with heuristics.
-A few assumptions should guide the heuristics:
-- there is a lot of repetition between context windows. Concurrent forks working duplicate information is, in principle, redundant work. This nudges towards a cross-window dedupe after flattening. The dedupe needs to be something a single high-tier fork can do. Forking to small-tier, cheap models in 'high' thinking level for classification and detection work is considered free and allowed here. I can't say with confidence how exactly to do this. Surface ideas to user. Mental models used in the fields of big data, distributed compute, databases and storage are helpful here.
-- more recent context windows are probably more relevant than earlier ones.
-- the couple of first context windows probably contain the important base onboarding and responsibilities.
-- user messages have the biggest sway over the story of the context windows. Each user message steers the direction. they could be treated as bottoms of gravity wells, or semantic anchors, to start searches from them and climb up the well for other message types to -- perhaps -- recognize the Paerto-important non-user messages (just a guess. never tried this.) 
-- small-tier models as reliable search/label/classify functions on spaces up to ~300-400k tokens, mostly-reliable on spaces up to ~600k tokens, and partially-reliable on spaces up to 1M tokens
-
----
-
-## Equally true in both `A` and `B` modes
-
-#### Keep what the user said almost, or fully, verbatim.
-
-If the words depend on a prior exchange, include just enough of it to make them clear. For “Yes, but only on resume,” keep the clause that identifies what resumes.
-
-#### Decide on messages and tool calls, not thinking
-
-A thinking block is derived from the messages and tool calls around it. Make every keep, edit or fold decision on messages, tool calls and their results; not on thinking blocks. Thinking tokens do count towards the total all the same, but do not look for thinking blocks to remove. A thinking block shares the fate of the messages and tool calls it reflects.
-
-#### Judge repetition by meaning
-
-Repetition is waste. Keep only the last full occurrence. Fold duplicates with a short semantic reference to the kept occurrence, not its ID.
-
-1. Skill reference: “A duplicate read of the foobar skill’s `path/to/file.md` reference.”
-2. File: “A duplicate read of `path/to/file.md`.”
-3. Tool result: “Same result as the workspace-name check made further down.” Name the later tool input clearly and briefly.
-
-If only a wrapper if signal repeats, remove the wrapper and keep the distinct payload, regardless of entry type.
-
-**Semantic grep:** Select a few distinctive terms from the entry. Search the context for those terms, variants and synonyms. Show up to 500 characters before and after each match. Ignore false positives. Read strong candidates in full. Then judge whether they say the same thing. Different wording can repeat the same fact. An added condition, changed number or reversed decision is not a duplicate.
-
-#### Search for knowledge missing from or incorrect in the current context window.
-
-Recognize in preceding context windows for knowledge missing from or incorrect in the current context window.
-Update entries with stale contents of files with the latest contents from the filesystem.
-Update the current context window with the latest knowledge.
-
----
-
-## Wrapping up
-
-Verify the edit:
-
-Check that required resources and current work remain in full, and that fold notes identify what to restore. Most likely, the curator is a fork of the session to edit. Match a fork entry to the parentSession’s entry by content, not by ID. Up to the fork point, the inherited entry data is byte-for-byte identical. Resolve ambiguous matches by order and neighbors. Validate call/result pairs and dry-run on the target. Report estimated effects of the edit: tokens removed, tokens replaced, tokens added (and to what topic they roughly belong.)
-
----
-
-## Resume the session
-
-Neither a compaction nor an edit starts the agent's next turn. Send it this prompt:
-
-> Your context was compacted. Re-onboard on the project, domain, effort and circumstances, including your own session file and `<compaction summary path>`, which predates your latest messages. Check the live state before you trust any document. Then continue with `<the step in progress>`.
+> Your context was edited. Re-onboard on the project, domain, effort and circumstances, including your own session file and `<compaction summary path>`, which predates your latest messages. Check the live state before you trust any document. Then continue with `<the step in progress>`.

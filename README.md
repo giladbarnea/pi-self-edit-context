@@ -11,7 +11,7 @@
 [![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
 [![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-self-edit-context.svg?variant=secondary)](https://github.com/giladbarnea/pi-self-edit-context/blob/main/LICENSE)
 
-Compaction squashes older history into one summary. Self Edit Context lets the agent choose what to keep, fold or drop, and every original can come back.
+Compaction replaces older history with one summary. Self Edit Context lets the agent keep the original messages it needs, fold the rest and restore them later.
 
 </div>
 
@@ -65,13 +65,11 @@ An outline that would bring the context to 90% of the model's window, or to Pi's
 
 ## A skill for what to keep
 
-The bundled `fit-context` skill tells the agent how to decide:
+The bundled [`fit-context` skill](skills/fit-context/SKILL.md) asks two questions: what would the agent miss, and what could it do without?
 
-- **Keep in full:** the foundation (onboarding, responsibilities, the user's words) and the current work.
-- **Edit:** entries with signal buried in noise, keeping the signal verbatim.
-- **Fold:** finished chapters, with a note on when to restore them; pure noise, with about ten words.
-
-It has two modes: one for an agent with a bounded task, and one for an always-on agent whose session spans many context windows.
+- **A · Bounded task.** Compare the current window with the first and a few recent windows.
+- **B · Ongoing work.** Follow decisions and corrections across all windows.
+- **C · Full history, on request.** Rebuild from the original messages, including material earlier fits removed. Review both what was lost and what stayed.
 
 ---
 
