@@ -16,11 +16,11 @@ A Message earns its place by what it contributes, not by its age, size, topic or
 
 ## Choose the search space
 
-The modes change how far you search, not the standard for the result.
+All modes use [the same procedure](#mode-c-rebuild-from-history). They differ in how far you search and how deeply you classify, not in the standard for the result.
 
 | Mode | When | What to inspect |
 |---|---|---|
-| A | Default for a bounded task | The current Window, the first and up to four recent predecessors |
+| A | Default for a bounded task | The first and current Windows, plus evidence needed to understand decisions |
 | B | Default for an ever-running agent | The first and current Windows plus the three immediately preceding the current one (±1) |
 | C | Only when the user requests it for an ever-running agent | Every Message across the History, including originals that earlier fits replaced or removed |
 
@@ -82,11 +82,12 @@ Trim repeated wrappers without losing the distinct payload. For example, trim Pl
 
 ## Mode A: fit a bounded task
 
-Compare each preceding Window with the one after it. Start with the two most recent predecessors, if available. Stop when you see repetition. Look back another Window when you find consequential gaps, up to four predecessors. Always inspect the first Window for the foundation.
+Read the first and current Windows. If they are the same, read it once. **Follow decisions, not whole intervening Windows.** If current work depends on a decision whose scope, reason or later changes are unclear, trace it to the relevant Chapters. Stop when the evidence resolves the gap. Flag any gap you cannot resolve.
 
-The curator does this directly if it fits. Otherwise, assign each portion to a large fork at medium thinking. Each returns the consequential differences and proposed edits with source IDs. The curator reconciles them against current work.
+Apply Mode C to this search space with two shortcuts:
 
-Keep what later steps depend on from finished Chapters. Fold the rest. Then [compile and verify](#compile-and-verify).
+- **Classify by Chapter.** Record its MADSAFE items with source IDs. After reconciliation, one decision can cover all Messages in a Chapter. In either step, descend into Chains and Messages only where they need different treatment.
+- **The curator may evaluate the whole candidate directly** instead of assigning a fresh reviewer. Check both recall and precision.
 
 ## Mode B: follow Arcs across recent Windows
 
