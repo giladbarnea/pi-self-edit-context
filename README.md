@@ -68,7 +68,7 @@ An outline that would bring the context to 90% of the model's window, or to Pi's
 The bundled [`fit-context` skill](skills/fit-context/SKILL.md) asks two questions: what would the agent miss, and what could it do without?
 
 - **A · Bounded task.** Compare the current window with the first and a few recent windows.
-- **B · Ongoing work.** Follow decisions and corrections across all windows.
+- **B · Ongoing work.** Use Mode C on the first and current windows plus two to four recent predecessors.
 - **C · Full history, on request.** Rebuild from the original messages, including material earlier fits removed. Review both what was lost and what stayed.
 
 ---

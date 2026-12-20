@@ -21,7 +21,7 @@ The modes change how far you search, not the standard for the result.
 | Mode | When | What to inspect |
 |---|---|---|
 | A | Default for a bounded task | The current Window, the first and up to four recent predecessors |
-| B | Default for an ever-running agent with several Windows | All Windows, comparing what carried forward and what changed |
+| B | Default for an ever-running agent | The first and current Windows plus the three immediately preceding the current one (±1) |
 | C | Only when the user requests it for an ever-running agent | Every Message across the History, including originals that earlier fits replaced or removed |
 
 For an ever-running agent, aim to start a fit at about 60–65% of its context limit. Finish a coherent step first if that takes it to about 70%. Announce a routine fit before and after, without waiting for approval. When possible, start within 30 minutes of the last turn while the prompt cache is warm.
@@ -88,13 +88,11 @@ The curator does this directly if it fits. Otherwise, assign each portion to a l
 
 Keep what later steps depend on from finished Chapters. Fold the rest. Then [compile and verify](#compile-and-verify).
 
-## Mode B: follow Arcs across Windows
+## Mode B: follow Arcs across recent Windows
 
-1. The curator maps all Windows. Give each large fork a group of Windows and the target’s mission. Use the curator’s thinking level, at least high.
-2. Each large fork runs Mode A on its group, with large forks at medium thinking for the reading. Reuse the preparation. Return the group’s findings and proposed edits, not separate applied fits.
-3. The curator follows Arcs across groups. Resolve contradictions, recover consequential omissions and keep the resources needed when recurring Arcs return. Then [compile and verify](#compile-and-verify).
+Use [Mode C](#mode-c-rebuild-from-history) on a smaller search space. Always read the first and current Windows in full. Work backward from the current Window through three predecessors. Stop after two if they mostly repeat what you know. Include a fourth if the third still adds consequential evidence. If fewer exist, use what is available.
 
-With many Windows, first separate repeated Entries from changed versions. Small fresh agents can index repeats and compare versions. A dozen edits to individual Entries need not generate a dozen full rereads. Preserve the first evidence, later corrections and the user decisions that explain the changes.
+If Windows overlap, read each shared Entry once and compare changed versions. Check classification coverage only within the selected Windows. Reconcile their MADSAFE items together, then select Messages in a single pass. Review the whole candidate Window.
 
 ## Mode C: rebuild from History
 
