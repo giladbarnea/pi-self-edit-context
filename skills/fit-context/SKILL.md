@@ -122,6 +122,16 @@ The curator owns the Arc classes, the knowledge to preserve and the final batch.
 8. **Evaluate.** One large fresh agent reads the candidate and the reconciled knowledge, not the earlier agents’ decisions. Check every item against the candidate for omissions and distortions. Check every surviving Message against the knowledge for unnecessary content. Inspect original evidence when needed. Return one verdict with the discrepancies and their sources.
 9. **Finalize.** The curator resolves the discrepancies. Recompile and verify the corrected candidate before applying it.
 
+### Fitting a JSONL that was already fitted once
+
+Verify the previous Mode C fit against the active branch. If you cannot verify it, run Mode C from scratch.
+
+Start after the last Entry **classified**, not where the fit was applied. **Run full Mode C only on what is new.** Reconcile new MADSAFE items with the earlier ones. Revisit earlier decisions, including removals, where new evidence changes their meaning. Review the **whole candidate Window**. The knowledge file is a checklist, not part of the Window.
+
+For every Mode C fit, ask the human where to save the records: a private subdirectory of `/tmp` or a more durable private folder. If the previous records were outside `/tmp`, suggest the same location. For sessions that run for weeks or longer, recommend durable storage.
+
+Save the last classified Entry ID, fingerprints of the source and applied session, the Arc and Chapter map, MADSAFE items with source IDs, and decisions with reasons.
+
 ## Compile and verify
 
 Translate decisions into operations only where content must change. Use IDs from the target. Fork IDs can differ: match inherited content, then use order and neighboring Entries to resolve duplicates. Reject ambiguous matches.
