@@ -173,3 +173,7 @@ Check tool pairing, message order, unchanged user wording, refreshed files again
 An edit does not start the next turn. When the agent should continue, give it the saved fork summary and the step in progress:
 
 > Your context was edited. Re-onboard on the project, domain, effort and circumstances, including your own session file and `<compaction summary path>`, which predates your latest messages. Check the live state before you trust any document. Then continue with `<the step in progress>`.
+
+### Fitting the context of a session while it's running
+
+Fit a fixed snapshot, not the live file, and leave the tail the target keeps writing alone. When the batch is ready, stop the target, run the same steps on the new tail only, merge it into the batch, and compile against the stopped file.
