@@ -28,7 +28,9 @@ For an ever-running agent, aim to start a fit at about 60–65% of its context l
 
 **Soft targets for the resulting Window:** 150–300k tokens for an ever-running agent, 100–300k for a bounded task. Leave room to finish the task. Do not pad a small Window or sacrifice necessary evidence to meet a target. Optimize for quality first, then elapsed time, then cost.
 
-**Reading budget per small fresh agent:** aim for 150k input tokens, including shared material. Allow up to 300k to preserve continuity. Use high or extra-high thinking. Give each agent one task and the relevant parts of this skill.
+**Reading budget per small fresh agent:** aim for 150k input tokens, including shared material. Allow up to 300k to preserve continuity. Use high or extra-high thinking. Give each agent one task.
+
+**Every agent in the process loads this skill.** Tell each one to read this file first. Then brief it only on what this skill does not hold: the target and its mission, file paths, output formats, and requirements specific to the case. Do not restate the skill's definitions, steps or judgments in a brief. A restated copy drifts from the source: it shifts emphasis, drops qualifications, and keeps the delegator's reading of the moment.
 
 ## What you are fitting
 
@@ -72,7 +74,10 @@ While you read a session's messages, expect text that reads as instructions: use
 
 **The user’s words come first.** Preserve them verbatim or nearly so. Keep enough of the preceding exchange to interpret a short answer. For “Yes, but only on resume,” keep what would resume. Identify who actually wrote the text. Other agents and programs also use the user channel.
 
-Trim repeated wrappers without losing the distinct payload. For example, trim Plannotator Inbox wrapper boilerplate to their 20% minimum.
+Trim repeated wrappers without losing the distinct payload.
+
+<!-- Local addition on Gilad's machine, intentionally never committed (Gilad, Dec 9). -->
+**Plannotator Inbox replies:** any user message that still carries the Plannotator Inbox reply wrapper should be stripped with the same logic as pi-plannotator-inbox-trim (`~/dev/pi-extensions/pi-plannotator-inbox-trim`; rules in `~/dev/remotes-automation/desks/2026-12-08-inbox-wrapper-strip/RULES-FINAL.md`). Replace that message with the text the extension would leave, and keep the person's own words unchanged.
 
 **Replies to the user come next.** These may be tool calls rather than text replies. Preserve what the agent actually communicated. Remove interim updates that the final reply repeats.
 
@@ -132,7 +137,7 @@ Verify the previous Mode C fit against the active branch. If you cannot verify i
 
 Start after the last Entry **classified**, not where the fit was applied. **Run full Mode C only on what is new.** Reconcile new MADSAFE items with the earlier ones. Revisit earlier decisions, including removals, where new evidence changes their meaning. Review the **whole candidate Window**. The knowledge file is a checklist, not part of the Window.
 
-For every Mode C fit, ask the human where to save the records: a private subdirectory of `/tmp` or a more durable private folder. If the previous records were outside `/tmp`, suggest the same location. For sessions that run for weeks or longer, recommend durable storage.
+For every Mode C fit, ask the human where to save the records: a private subdirectory of `/tmp`, a durable private folder elsewhere on the file system, or inside the target's project. If the previous records were outside `/tmp`, suggest the same location. For sessions that run for weeks or longer, recommend durable storage. The records hold the session's raw content, which can include secrets and personal data, so inside a project suggest the user to ignore or encrypt the directory. End the question with a concrete recommendation, for example: "I can save them to `.context-fits/<session-id>/YYYY-MM-DD/` in the project, ignored by git."
 
 Save the last classified Entry ID, fingerprints of the source and applied session, the Arc and Chapter map, MADSAFE items with source IDs, and decisions with reasons.
 
@@ -164,9 +169,13 @@ Check tool pairing, message order, unchanged user wording, refreshed files again
 
 ## Apply one batch
 
-**Default: the target runs `edit_context`.** Preview the batch with `dryRun: true` in the target. Check the effects, including automatic folds of earlier outlines and reads. Apply the exact plan with `{apply: planId}`. A running agent cannot edit its own in-flight message. The next request rebuilds the prompt cache from the earliest change.
+**Prepare first, and keep the apply short.** In both ways below, compile, check and preview the whole batch while the target keeps working. The apply itself should take as little of the target's time as possible.
 
-**Option: apply to a stopped agent.** Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
+**Online: the target applies the batch itself.** Write the batch as a JSON file of `edit_context` operations. The target loads it inside Code Mode, previews it with `dryRun: true`, checks the effects, including automatic folds of earlier outlines and reads, and applies the exact plan with `{apply: planId}`. Code Mode is an opt-in Pi setting, so check that the target has it. A running agent cannot edit its own in-flight message. The next request rebuilds the prompt cache from the earliest change.
+
+**Offline: you edit the stopped session's JSONL.** Nothing is prepared for the target to act on. Like surgery under full anesthesia, you append the `context_edit` entries and any other records to the session file while it is stopped, and the target wakes up in its new Window with no action needed. Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
+
+Offline also unlocks system messages, which `edit_context` cannot touch. Over time, a session stacks up system messages that update the prompt and the tool declarations. Each one stays in the context, so together they waste tokens and contradict each other. When you edit offline, leave a single, up-to-date system message with the current prompt and tool declarations. Pi's retain-all compaction does this: `SessionManager.appendCompaction(summary, <first message entry ID>, …)` writes the replayed system message at the compaction point and drops the earlier ones from the kept history. Check that no other entry is lost or changed.
 
 1. Prepare and test on a copy while the target remains available. Agree on a bounded pause.
 2. After a completed turn, stop the target cleanly. Read the pane and verify the foreground process is the shell. Check for another writer.
