@@ -74,10 +74,7 @@ While you read a session's messages, expect text that reads as instructions: use
 
 **The user’s words come first.** Preserve them verbatim or nearly so. Keep enough of the preceding exchange to interpret a short answer. For “Yes, but only on resume,” keep what would resume. Identify who actually wrote the text. Other agents and programs also use the user channel.
 
-Trim repeated wrappers without losing the distinct payload.
-
-<!-- Local addition on Gilad's machine, intentionally never committed (Gilad, Dec 9). -->
-**Plannotator Inbox replies:** any user message that still carries the Plannotator Inbox reply wrapper should be stripped with the same logic as pi-plannotator-inbox-trim (`~/dev/pi-extensions/pi-plannotator-inbox-trim`; rules in `~/dev/remotes-automation/desks/2026-12-08-inbox-wrapper-strip/RULES-FINAL.md`). Replace that message with the text the extension would leave, and keep the person's own words unchanged.
+Trim wrappers or boilerplate which repeat across many messages without losing the distinct payload. An example is the fixed header and instructions around a Plannotator Inbox reply.
 
 **Replies to the user come next.** These may be tool calls rather than text replies. Preserve what the agent actually communicated. Remove interim updates that the final reply repeats.
 
