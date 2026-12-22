@@ -7,7 +7,7 @@
 [![Pi extension](https://shieldcn.dev/badge/pi-extension.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![npm version](https://shieldcn.dev/npm/%40giladbarnea%2Fpi-self-edit-context.svg?variant=secondary)](https://www.npmjs.com/package/@giladbarnea/pi-self-edit-context)
 [![CI tests](https://shieldcn.dev/github/ci/giladbarnea/pi-self-edit-context.svg?workflow=test.yml&branch=main&variant=secondary)](https://github.com/giladbarnea/pi-self-edit-context/actions/workflows/test.yml)
-[![Pi 1.7 and 1.8](https://shieldcn.dev/badge/Pi-1.7_%7C_1.8.svg?variant=secondary)](https://github.com/earendil-works/pi)
+[![Pi 1.10 and 1.11](https://shieldcn.dev/badge/Pi-1.10_%7C_1.11.svg?variant=secondary)](https://github.com/earendil-works/pi)
 [![TypeScript](https://shieldcn.dev/badge/typescript.svg?logo=typescript&variant=secondary)](https://www.typescriptlang.org/)
 [![MIT license](https://shieldcn.dev/github/license/giladbarnea/pi-self-edit-context.svg?variant=secondary)](https://github.com/giladbarnea/pi-self-edit-context/blob/main/LICENSE)
 
@@ -23,7 +23,7 @@ Compaction replaces older history with one summary. Self Edit Context lets the a
 pi install npm:@giladbarnea/pi-self-edit-context
 ```
 
-Pi 1.7 & 1.8 · Node ≥ 22.19 · no API key or extra model.
+Pi 1.10 & 1.11 · Node ≥ 22.19 · no API key or extra model.
 
 Then ask the agent to fit its context. It has three tools and a skill; there are no slash commands.
 
@@ -99,6 +99,6 @@ npm pack --dry-run
 
 To try a checkout without installing: `pi -e ./index.ts`. To install one: `pi install .`, then `/reload`.
 
-Tests run real `pi -p` sessions against a scripted model, in isolated homes, with no model calls. CI runs them on Pi 1.7.0 and 1.8.0.
+Tests run real `pi -p` sessions against a scripted model, in isolated homes, with no model calls. CI runs them on Pi 1.10.0 and 1.11.0.
 
 A seeded monkey test drives ~40 random batches of folds, ranges, restores and edits, then checks that every request stays sendable under Anthropic's rules and that full restore brings every message back byte for byte.
