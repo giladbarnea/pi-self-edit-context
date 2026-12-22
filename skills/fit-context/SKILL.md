@@ -134,9 +134,12 @@ Verify the previous Mode C fit against the active branch. If you cannot verify i
 
 Start after the last Entry **classified**, not where the fit was applied. **Run full Mode C only on what is new.** Reconcile new MADSAFE items with the earlier ones. Revisit earlier decisions, including removals, where new evidence changes their meaning. Review the **whole candidate Window**. The knowledge file is a checklist, not part of the Window.
 
-For every Mode C fit, ask the human where to save the records: a private subdirectory of `/tmp`, a durable private folder elsewhere on the file system, or inside the target's project. If the previous records were outside `/tmp`, suggest the same location. For sessions that run for weeks or longer, recommend durable storage. The records hold the session's raw content, which can include secrets and personal data, so inside a project suggest the user to ignore or encrypt the directory. End the question with a concrete recommendation, for example: "I can save them to `.context-fits/<session-id>/YYYY-MM-DD/` in the project, ignored by git."
+For every Mode C fit, ask the human where to save the records: a private subdirectory of `/tmp`, a durable private folder elsewhere on the file system, or inside the target's project. If the previous records were outside `/tmp`, suggest the same location. For sessions that run for weeks or longer, recommend durable storage. The records quote the session, which can include secrets and personal data, so inside a project suggest the user to ignore or encrypt the directory. End the question with a concrete recommendation, for example: "I can save them to `.context-fits/<session-id>/YYYY-MM-DD/` in the project, ignored by git."
 
-Save the last classified Entry ID, fingerprints of the source and applied session, the Arc and Chapter map, MADSAFE items with source IDs, and decisions with reasons.
+**Save only what the next fit needs, and prefer pointers over data.**
+
+- **Save** the results of AI inference that would otherwise have to be generated again: the Arc and Chapter map, MADSAFE items with source IDs, and decisions with reasons. Add the last classified Entry ID and fingerprints of the source and applied session.
+- **Do not save** what the session JSONL already holds, or what tool calls can derive from it deterministically, such as session copies, the flattened History and rendered Windows. Point to the Entry IDs instead.
 
 ## Compile and verify
 
