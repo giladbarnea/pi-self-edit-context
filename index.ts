@@ -16,6 +16,7 @@ import {
 	replayedOf, systemOrderProblems, validateProjection, visibleEntries,
 	type Block, type ContextEdit, type Draft, type Operation, type ProjectedEntry,
 } from "./compile.ts";
+import { holdSessionFile } from "./session-file.ts";
 
 /** The session's current model, which decides what Pi sends; undefined when none is selected. */
 type CurrentModel = Model<string> | undefined;
@@ -743,6 +744,7 @@ const editContextTool = defineTool({
 });
 
 export default function selfEditContext(pi: ExtensionAPI): void {
+	holdSessionFile(pi);
 	const outline = { ...contextOutlineTool, ...statsRenderers(contextOutlineTool.label, outlineTable) };
 	const read = { ...contextReadTool, ...statsRenderers(contextReadTool.label, readTable) };
 	const edit = { ...editContextTool, ...statsRenderers(editContextTool.label, editTable) };

@@ -5,6 +5,7 @@
 ## Unreleased
 
 - New: the `fit-context` skill has a command, `offline.sh`, that fits a stopped session. Offline fits no longer need another tool.
+- Self Edit now keeps its session's file open while Pi runs, so `offline.sh` can refuse a session that is in use.
 
 ## 0.1.15
 
