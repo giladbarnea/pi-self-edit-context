@@ -173,15 +173,28 @@ Check tool pairing, message order, unchanged user wording, refreshed files again
 
 **Online: the target applies the batch itself.** Write the batch as a JSON file of `edit_context` operations. The target loads it inside Code Mode, previews it with `dryRun: true`, checks the effects, including automatic folds of earlier outlines and reads, and applies the exact plan with `{apply: planId}`. Code Mode is an opt-in Pi setting, so check that the target has it. A running agent cannot edit its own in-flight message. The next request rebuilds the prompt cache from the earliest change.
 
-**Offline: you edit the stopped session's JSONL.** Nothing is prepared for the target to act on. Like surgery under full anesthesia, you append the `context_edit` entries and any other records to the session file while it is stopped, and the target wakes up in its new Window with no action needed. Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
+**Offline: you edit the stopped session's JSONL.** Nothing is prepared for the target to act on. Like surgery under full anesthesia, you append the batch to the session file while the target is stopped, and it wakes up in its new Window with no action needed. Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
 
-Offline also unlocks system messages, which `edit_context` cannot touch. Over time, a session stacks up system messages that update the prompt and the tool declarations. Each one stays in the context, so together they waste tokens and contradict each other. When you edit offline, leave a single, up-to-date system message with the current prompt and tool declarations. Pi's retain-all compaction does this: `SessionManager.appendCompaction(summary, <first message entry ID>, …)` writes the replayed system message at the compaction point and drops the earlier ones from the kept history. Check that no other entry is lost or changed.
+Use `offline.sh` in this skill's folder. `read` and `check` do not change the session, so they are safe while the target runs:
 
-1. Prepare and test on a copy while the target remains available. Agree on a bounded pause.
-2. After a completed turn, stop the target cleanly. Read the pane and verify the foreground process is the shell. Check for another writer.
-3. Compare the stopped file’s fingerprint with the checked snapshot. If it changed, recompile against the stopped file and verify all newer work survives. On an incompatible change, stop the apply.
-4. Use a verified backup, append only the checked records and verify the reloaded Window against the preview. Never substitute the old copy for the live file. If you use `jsonl-toolkit`, compile with `session.operations(operations)` and inspect `change.check().context` and `change.effects` before `change.apply()`.
-5. Confirm the shell is still in front before reopening the same session. A command sent to a running Pi becomes a user message. Verify the session and its dependencies after restart.
+```sh
+offline.sh read <session> history.jsonl
+offline.sh check <session> batch.json window.jsonl
+offline.sh apply <session> batch.json
+```
+
+`read` writes one line per conversation Entry: its ID, block IDs, content and state (`visible`, `replaced`, `removed` or `compacted`), with the original of anything an edit changed. It prints the leaf, the last Entry you have read. The batch names it:
+
+```json
+{ "leaf": "<ID>", "mergeSystemMessages": true, "operations": ["<what edit_context takes>"] }
+```
+
+`mergeSystemMessages` is only available offline. Over time, a session stacks up system messages that update the prompt and the tool declarations. Each one stays in the context, so together they waste tokens and contradict each other. The merge leaves a single one with the current prompt and tool declarations.
+
+1. Compile with `read` and `check` while the target remains available, and inspect the new Window that `check` writes. To rehearse, `apply` the same batch to a fork made with `pi --fork`, which keeps the Entry IDs. Agree on a bounded pause.
+2. After a completed turn, stop the target cleanly. Read the pane and verify the foreground process is the shell. `apply` refuses while a Pi with Self Edit has the session open, but it cannot see a Pi without it or with an older version, and that Pi would silently lose the fit.
+3. Run `apply`. It keeps turns newer than `leaf`. It refuses and writes nothing if the Window was edited after `leaf` or if the batch would break it. If `apply` is interrupted, either the whole batch counts or none of it: run `read` to see which. It prints a command that takes the batch back. Run that only while no Pi has the session open. After the write, `apply` waits to see whether a Pi was already starting, so let it finish before you go on. If it ends with "Applied, but …", do what it says.
+4. Confirm the shell is still in front before reopening the same session. A command sent to a running Pi becomes a user message. After the restart, run `read` again and check that the Entries you edited are still `replaced` or `removed`. If they are not, a Pi wrote from the old Window and hid the fit: stop it and `apply` the same batch again. Verify the session's dependencies too.
 
 An edit does not start the next turn. When the agent should continue, give it the saved fork summary and the step in progress:
 
@@ -189,4 +202,4 @@ An edit does not start the next turn. When the agent should continue, give it th
 
 ### Fitting the context of a session while it's running
 
-Fit a fixed snapshot, not the live file, and leave the tail the target keeps writing alone. When the batch is ready, stop the target, run the same steps on the new tail only, merge it into the batch, and compile against the stopped file.
+Fit a fixed snapshot, not the live file, and leave the tail the target keeps writing alone. When the batch is ready, stop the target, run the same steps on the new tail only, merge it into the batch with the tail's last Entry as `leaf`, and `check` against the stopped file.
