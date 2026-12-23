@@ -1,5 +1,5 @@
 // The edit_context operation compiler: operations in, context edits out. It has no runtime imports, so the
-// extension and plain Node scripts (such as jsonl-toolkit's Pi library) compile operations with the same code.
+// extension and plain Node scripts compile operations with the same code.
 import type { ContextEditableContent, ContextEditEntry, SessionEntry, SessionProjection } from "@earendil-works/pi-coding-agent";
 
 export type ContextEdit = { type: "context_edit"; targetId: string; replacement: ContextEditEntry["replacement"] };

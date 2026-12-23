@@ -138,8 +138,11 @@ For every Mode C fit, ask the human where to save the records: a private subdire
 
 **Save only what the next fit needs, and prefer pointers over data.**
 
+> The first two items in the following list describe example items: "The Arc [...] and applied session", and "such as [...] rendered Windows." These aren't complete and aren't gospel. They are only example items. Use common sense.
+
 - **Save** the results of AI inference that would otherwise have to be generated again: the Arc and Chapter map, MADSAFE items with source IDs, and decisions with reasons. Add the last classified Entry ID and fingerprints of the source and applied session.
-- **Do not save** what the session JSONL already holds, or what tool calls can derive from it deterministically, such as session copies, the flattened History and rendered Windows. Point to the Entry IDs instead.
+- **Do not save** what the session JSONL already holds, or what the fitter can perform tool calls to derive from it deterministically, such as session copies, the flattened History and rendered Windows. Point to the Entry IDs instead.
+- The consideration is about **minimizing unnecessary disk usage and information duplication**.
 
 ## Compile and verify
 
