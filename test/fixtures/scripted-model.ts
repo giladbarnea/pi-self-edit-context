@@ -187,6 +187,11 @@ function createMonkey(seed: number, acts: number): ScriptStep {
 }
 
 const outline = () => fauxAssistantMessage(fauxToolCall("context_outline", { minTokens: 0 }));
+
+/** A provider count for one step's message only, as if the context had grown that large by then; it overrides $SCRIPTED_MODEL_PROMPT_TOKENS. */
+let stepPromptTokens: number | undefined;
+const atPromptTokens = (tokens: number, message: ReturnType<typeof fauxAssistantMessage>) => ((stepPromptTokens = tokens), message);
+
 const record: ScriptStep = (messages) => {
 	recordContext(messages);
 	return fauxAssistantMessage("done");
@@ -675,6 +680,21 @@ const scripts: Record<string, ScriptStep[]> = {
 		() => fauxAssistantMessage(fauxToolCall("codemode", { code: 'const outline = await tools.context_outline({});\nreturn outline.split("\\n")[0];' })),
 		record,
 	],
+	// A read, then three outlines: one shown, one the guard refuses (at 950k) and one that fails; folding the read auto-folds all three.
+	// Their notes are then listed with the removed entries, the one place an agent sees them.
+	"auto-fold-refused-outline": [
+		() => fauxAssistantMessage(readNull()),
+		outline,
+		() => atPromptTokens(950_000, fauxAssistantMessage(fauxToolCall("context_outline", {}))),
+		() => fauxAssistantMessage(fauxToolCall("context_outline", { from: "nowhere" })),
+		(messages) => {
+			const shown = messages.find((message) => message.role === "toolResult" && message.toolName === "context_outline" && !message.isError);
+			const [read] = assistantEntryIds(shown.content[0].text);
+			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${read}.c0`, note: "READ-NOTE" }] }));
+		},
+		() => fauxAssistantMessage(fauxToolCall("context_outline", { removed: true })),
+		record,
+	],
 	// Results that carry no outline: a read and a script that never asks for one.
 	"outline-guard-other-results": [
 		() => fauxAssistantMessage([readNull(), fauxToolCall("codemode", { code: 'return "PLAIN";' })]),
@@ -761,13 +781,14 @@ export default function (pi: ExtensionAPI): void {
 			pi.setActiveTools(off ? active.filter((name) => name !== "extra") : [...new Set([...active, "extra"])]);
 		});
 	}
-	if (reportedPromptTokens) {
-		pi.on("message_end", (event) => {
-			if (event.message.role !== "assistant") return;
-			const usage = { ...event.message.usage, input: 0, cacheRead: Number(reportedPromptTokens), cacheWrite: 0 };
-			return { message: { ...event.message, usage: { ...usage, totalTokens: usage.cacheRead + usage.output } } };
-		});
-	}
+	pi.on("message_end", (event) => {
+		if (event.message.role !== "assistant") return;
+		const tokens = stepPromptTokens ?? reportedPromptTokens;
+		stepPromptTokens = undefined;
+		if (tokens === undefined) return;
+		const usage = { ...event.message.usage, input: 0, cacheRead: Number(tokens), cacheWrite: 0 };
+		return { message: { ...event.message, usage: { ...usage, totalTokens: usage.cacheRead + usage.output } } };
+	});
 	// A script can pose as another provider's model, "provider/api/id", to be the same model as stored assistant messages.
 	const [provider, api, modelId] = (process.env.SCRIPTED_MODEL_IDENTITY ?? "scripted/scripted/agent").split("/");
 	const contextWindow = Number(process.env.SCRIPTED_MODEL_CONTEXT_WINDOW ?? 1_000_000);

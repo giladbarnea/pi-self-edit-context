@@ -207,7 +207,7 @@ test("semantic controls: the exact real text is tabulated; a count, range, offse
 // Every scripted scenario, with the prompts its tests give: outlines of every kind, stretches, removed lists, reads, pages, dry runs, applies, refusals.
 const SCENARIOS = [
 	["pirate-first-request"], ["outline-then-dry-run"], ["dry-run-then-apply"], ["dry-run-breakdown"], ["drop-thinking"], ["fold-call"],
-	["replace-thinking-block"], ["stable-block-ids"], ["fold-then-restore"], ["restore-unedited"], ["auto-fold-outlines"], ["fold-range"],
+	["replace-thinking-block"], ["stable-block-ids"], ["fold-then-restore"], ["restore-unedited"], ["auto-fold-outlines"], ["auto-fold-refused-outline"], ["fold-range"],
 	["fold-range-splits-exchange"], ["default-outline"], ["small-entry-totals"], ["outline-stretch"], ["outline-stretch-refusals"],
 	["system-entry-folds-refused"], ["system-entry-folds-valid"], ["outline-trail"], ["expensive-restore"], ["restore-and-auto-fold-same-entry"],
 	["ordered-operations"], ["restore-result-brings-call"], ["orphan-tool-results"], ["context-read-short", "Short request: 🙂 done"],
