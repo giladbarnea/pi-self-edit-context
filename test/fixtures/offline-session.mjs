@@ -61,11 +61,9 @@ export function batchFor(directory, session, change = {}) {
 	return path;
 }
 
-/** Run offline.sh; `limitBlocks` caps the size of any file it writes, as a full disk would. */
-export function offline(directory, args, { limitBlocks } = {}) {
-	const run = limitBlocks
-		? spawnSync("bash", ["-c", 'ulimit -f "$0"; exec "$@"', String(limitBlocks), command, ...args], { cwd: directory, encoding: "utf8", env: environmentOf(directory), timeout: 120_000 })
-		: spawnSync(command, args, { cwd: directory, encoding: "utf8", env: environmentOf(directory), timeout: 120_000 });
+/** Run offline.sh. */
+export function offline(directory, args) {
+	const run = spawnSync(command, args, { cwd: directory, encoding: "utf8", env: environmentOf(directory), timeout: 120_000 });
 	return { code: run.status, stdout: run.stdout.trim(), stderr: run.stderr.trim() };
 }
 

@@ -46,13 +46,10 @@ test("a Pi that starts while the batch is being checked: nothing is written", as
 	const { directory, session } = stoppedSession();
 	const batch = batchFor(directory, session);
 	const before = readFileSync(session);
-	let checks = 0;
 	let target;
 	const holders = (path) => {
-		if (++checks === 2) {
-			target = startPi(directory, { session });
-			waitUntil("Pi to open the session", () => holds(session, target));
-		}
+		target = startPi(directory, { session });
+		waitUntil("Pi to open the session", () => holds(session, target));
 		return holdersOf(path);
 	};
 	assert.throws(() => applyNow(session, batch, { holders }), /Nothing written: process \d+/);
@@ -67,18 +64,18 @@ test("a Pi that starts between the last check and the write: apply reports it, a
 	let target;
 	const holders = (path) => {
 		const found = holdersOf(path);
-		if (++checks === 2) {
+		if (++checks === 1) {
 			target = startPi(directory, { session });
 			waitUntil("Pi to open the session", () => holds(session, target));
 		}
 		return found;
 	};
-	assert.throws(() => applyNow(session, batch, { holders }), /^Error: Applied, but process \d+ \(.+\) opened this session at the same moment\. If it is a Pi, it may have the old window: stop it, then run read/);
+	assert.throws(() => applyNow(session, batch, { holders }), /not in place as planned: process \d+ \(.+\) opened the session at the same moment/);
 	await target.stop();
 	assert(nextRequest(directory, session).fitted);
 });
 
-/** Start Pi, and start `apply` once it has read the session. Let that Pi go on only when `apply` is waiting after its write. */
+/** Start Pi, and start `apply` once it has read the session. Let that Pi go on a second after `apply` announced its write, when it is waiting. */
 async function applyWhileStarting(directory, session, start) {
 	const gate = join(directory, "gate");
 	const target = start({ TARGET_GATE: gate });
@@ -88,7 +85,7 @@ async function applyWhileStarting(directory, session, start) {
 	for (const stream of [applying.stdout, applying.stderr]) {
 		stream.on("data", (data) => {
 			output += data;
-			if (output.includes("Waiting")) writeFileSync(gate, "");
+			if (output.includes("Don't start the session until")) setTimeout(() => writeFileSync(gate, ""), 1000);
 		});
 	}
 	const code = await new Promise((resolve) => applying.on("close", resolve));
@@ -98,7 +95,7 @@ async function applyWhileStarting(directory, session, start) {
 test("a Pi that read the session before the write and opens the file after it is reported, and the edit stays", async () => {
 	const { directory, session } = stoppedSession();
 	const { target, code, output } = await applyWhileStarting(directory, session, (environment) => startPi(directory, { session }, environment));
-	assert.match(output, new RegExp(`Applied, but process ${target.child.pid} \\(.+\\) opened this session at the same moment`));
+	assert.match(output, new RegExp(`not in place as planned: process ${target.child.pid} \\(.+\\) opened the session at the same moment`));
 	assert.equal(code, 1);
 	await target.stop();
 	assert(nextRequest(directory, session).fitted);
@@ -110,7 +107,7 @@ test("a Pi that read the session before the write and took a turn from the old w
 	const { target, code, output } = await applyWhileStarting(directory, session, (environment) =>
 		endAfterTest(spawn(pi, ["-p", ...targetArguments(directory, { session }), "WORK-4 stale"], { cwd: directory, env: environmentOf(directory, environment), stdio: "ignore" })));
 	if (target.exitCode === null) await new Promise((resolve) => target.on("close", resolve));
-	assert.match(output, /Applied, but something else wrote to the session at the same moment/);
+	assert.match(output, /not in place as planned: something else wrote to the session at the same moment/);
 	assert.equal(code, 1);
 	applyNow(session, again);
 	const { fitted, text } = nextRequest(directory, session);
