@@ -1,4 +1,4 @@
-import { type AssistantMessage, type Model, Type } from "@earendil-works/pi-ai";
+import { type AssistantMessage, type Model, type ToolResultMessage, Type } from "@earendil-works/pi-ai";
 import {
 	defineTool,
 	estimateTokens,
@@ -255,6 +255,9 @@ function meterLine(usage: ContextUsage): string {
 /** The person's limit in Pi's settings: the share of the model's window an outline may not bring the context to. */
 const GUARD_SETTING = "selfEditContext.outlineGuardPercent";
 const DEFAULT_GUARD_PERCENT = 90;
+/** How the guard's refusals begin, so a folded outline's note can tell a refusal from a failure. */
+const SETTING_REFUSAL_OPENING = `${GUARD_SETTING} in Pi's settings must be `;
+const REFUSAL_OPENINGS = ["Outline refused: ", SETTING_REFUSAL_OPENING];
 
 /** @example formatCount(950312) === "950,312" */
 function formatCount(tokens: number): string {
@@ -277,7 +280,7 @@ function printsOutline(output: string, outlines: string[]): boolean {
 function outlineRefusal(usage: { tokens: number; contextWindow: number }, resultTokens: number, setting: unknown, compaction: { enabled: boolean; reserveTokens: number }): string | undefined {
 	const percent = setting ?? DEFAULT_GUARD_PERCENT;
 	if (typeof percent !== "number" || !(percent > 0 && percent <= 100)) {
-		return `${GUARD_SETTING} in Pi's settings must be a number above 0 and at most 100, not ${JSON.stringify(setting)}. Ask the user to fix it; until then every outline is refused.`;
+		return `${SETTING_REFUSAL_OPENING}a number above 0 and at most 100, not ${JSON.stringify(setting)}. Ask the user to fix it; until then every outline is refused.`;
 	}
 	const total = usage.tokens + resultTokens;
 	const compactionPoint = compaction.enabled ? usage.contextWindow - compaction.reserveTokens : Infinity;
@@ -508,15 +511,18 @@ function removedSinceOutline(base: SessionProjection, batch: Draft[], outline: F
 		});
 }
 
-/** The note a folded outline leaves: what it showed, which of its entries are removed, and how to get it back. */
+/** The note a folded outline leaves: what it showed, which of its entries are removed, and how to get it back; or that it was refused or failed. */
 function foldedOutlineNote(base: SessionProjection, batch: Draft[], outline: FoldableCall, model: CurrentModel): string {
 	const taken = outline.result.sourceEntry.timestamp.slice(11, 16);
-	const summary = outlineSummary(textOf(outline.result.messages.at(-1)!.content));
+	const folded = new Date().toISOString().slice(11, 16);
+	const result = outline.result.messages.at(-1) as ToolResultMessage;
+	const text = textOf(result.content);
+	if (result.isError) return `[${OUTLINE_TOOL} result folded at ${folded}. It was taken at ${taken} and ${REFUSAL_OPENINGS.some((opening) => text.startsWith(opening)) ? "was refused" : "failed"}.]`;
+	const summary = outlineSummary(text);
 	const removed = removedSinceOutline(base, batch, outline);
 	const size = formatTokens(removed.reduce((total, entry) => total + storedTokens(entry, model), 0));
 	const which = removed.length === 1 ? removed[0].id : `the earliest ${removed[0]?.id}, the latest ${removed.at(-1)?.id}`;
 	const removedPart = removed.length === 0 ? "none of the entries it lists were removed" : `${removed.length} of the entries it lists were removed (~${size} est.): ${which}`;
-	const folded = new Date().toISOString().slice(11, 16);
 	return `[${OUTLINE_TOOL} result folded at ${folded}. It was taken at ${taken} and ${summary}. When folded, ${removedPart}. {"restore": "${outline.entry.sourceEntry.id}"} brings this outline back; context_outline {"removed": true} lists every removed entry.]`;
 }
 
