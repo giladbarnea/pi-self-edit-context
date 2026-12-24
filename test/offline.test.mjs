@@ -1,7 +1,7 @@
 // offline.sh fits a stopped session: the session's next request has the new window, and a refused batch leaves the file as it was.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import fs, { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { apply, holdersOf } from "../offline.ts";
 import { rejectionsPerRequest } from "./fixtures/anthropic-request.mjs";
-import { batchFor, command, endAfterTest, entriesOf, environmentOf, messagesOf, nextRequest, offline, pi, room, rowsOf, sessionIn, startPi, stoppedSession, targetArguments, turn, waitUntil } from "./fixtures/offline-session.mjs";
+import { batchFor, command, endAfterTest, entriesOf, environmentOf, messagesOf, nextRequest, offline, rowsOf, startPi, stoppedSession, turn, waitUntil } from "./fixtures/offline-session.mjs";
 
 /** Run apply and require that it refuses for this reason and leaves the session byte for byte as it was. */
 function assertRefused(directory, session, batch, reason) {
@@ -40,40 +40,37 @@ function replacing(replacements, run, target = fs) {
 
 const windowOf = (path) => JSON.stringify(SessionManager.open(path).buildSessionProjection().messages);
 
-/** Apply without the command and its wait for a late Pi; give the path of the copy it names. */
+/** Apply without the command and its wait for a late Pi. */
 function applyNow(session, batch, options = {}) {
-	let copy;
-	apply(session, batch, { waitSeconds: 0, say: (text) => (copy = copyIn(text)), ...options });
-	return copy;
+	apply(session, batch, { waitSeconds: 0, say: () => {}, ...options });
 }
 
-const copyIn = (text) => text.match(/The session as it was is in (.*)\. If this is interrupted/)[1];
+/** Run the command that apply printed to undo the edit. */
+const undo = (said) => execFileSync("sh", ["-c", said.match(/^truncate -s \d+ .*$/m)[0]]);
+const jsonLines = (text) => text.split("\n").map((line) => JSON.parse(line));
 
 test("a stopped session wakes up in the checked window, with one system message and every original kept", async () => {
 	const { directory, session } = stoppedSession();
 	const before = readFileSync(session);
 	const batch = batchFor(directory, session);
-	const [history, window] = [join(directory, "history.jsonl"), join(directory, "window.jsonl")];
 
-	const read = offline(directory, ["read", session, history]);
+	const read = offline(directory, ["read", session]);
 	assert.equal(read.code, 0, read.stderr);
-	assert(read.stdout.endsWith(`Leaf: ${entriesOf(session).at(-1).id}`), read.stdout);
-	assert.deepEqual([...new Set(rowsOf(history).map(({ state }) => state))], ["visible"]);
+	assert(read.stderr.endsWith(`Leaf: ${entriesOf(session).at(-1).id}`), read.stderr);
+	assert.deepEqual([...new Set(jsonLines(read.stdout).map(({ state }) => state))], ["visible"]);
 
-	const check = offline(directory, ["check", session, batch, window]);
+	const check = offline(directory, ["check", session, batch]);
 	assert.equal(check.code, 0, check.stderr);
 	assert(readFileSync(session).equals(before), "read or check changed the session");
-	const replaced = rowsOf(window).filter(({ state }) => state === "replaced");
+	assert.match(check.stderr, /^Accepted, nothing written to the session\./);
+	const replaced = jsonLines(check.stdout).filter(({ state }) => state === "replaced");
 	assert.deepEqual(replaced.map(({ content, original }) => [content[0].text, original[0].text]), [["SUMMARY-OF-1", "WORK-1 first"], ["REPLACED-2", "WORK-2 next"]]);
 
 	const applied = offline(directory, ["apply", session, batch]);
 	assert.equal(applied.code, 0, applied.stderr);
-	assert.match(applied.stdout, /^Adding \d+ records to .*\nThe session as it was is in .*\nDon't start the session until this says "Done", in about 10 seconds\.\nDone\./);
+	assert.match(applied.stdout, /^Adding \d+ records to .*\nUntil the session's next turn, .*\ntruncate -s \d+ .*\nDon't start the session until this says "Done", in about 10 seconds\.\nDone\./);
 	assert(readFileSync(session).subarray(0, before.length).equals(before), "apply changed earlier bytes");
-	const copy = copyIn(applied.stdout);
-	assert(readFileSync(copy).equals(before), "the copy is not the session as it was");
-	assert.equal(statSync(copy).mode & 0o777, 0o600);
-	assert.equal(dirname(copy), dirname(batch));
+	assert.deepEqual(readdirSync(dirname(batch)), ["batch.json"], "apply left another file");
 	const firstNewEntry = entriesOf(session).length;
 	const { fitted, systems, text } = nextRequest(directory, session);
 	assert(fitted, `the next request should have the new window: ${text}`);
@@ -81,9 +78,8 @@ test("a stopped session wakes up in the checked window, with one system message 
 	assert.equal(systems, 1);
 	assert.deepEqual(await rejectionsPerRequest(rowsOf(session), firstNewEntry), []);
 
-	const after = join(directory, "after.jsonl");
-	offline(directory, ["read", session, after]);
-	const states = new Map(rowsOf(after).map(({ id, state }) => [id, state]));
+	const after = offline(directory, ["read", session]).stdout;
+	const states = new Map(jsonLines(after).map(({ id, state }) => [id, state]));
 	assert.equal(states.get(messagesOf(session, "assistant")[0].id), "removed");
 	assert.equal(states.get(messagesOf(session, "user")[0].id), "replaced");
 });
@@ -128,7 +124,7 @@ test("turns newer than the batch are kept, and a window edited after it is refus
 	assertRefused(directory, session, batch, /The window was edited after the batch was made/);
 });
 
-test("after a write that fails, is cut short or can't be checked, apply names the copy, which brings the session back", () => {
+test("after a write that fails, is cut short or can't be checked, the printed command brings the session back", () => {
 	const fails = (code) => () => () => { throw new Error(`${code}: made to fail`); };
 	const half = (original) => (file, bytes) => original(file, bytes, 0, Math.floor(bytes.length / 2));
 	const blank = (original) => (file, bytes) => original(file, `${" ".repeat(bytes.length - 1)}\n`);
@@ -144,11 +140,11 @@ test("after a write that fails, is cut short or can't be checked, apply names th
 		const { directory, session } = stoppedSession();
 		const batch = batchFor(directory, session);
 		const before = readFileSync(session);
-		let message;
-		try { replacing(fault, () => applyNow(session, batch, options)); } catch (error) { message = error.message; }
-		const copy = message?.match(/^The edit is not in place as planned: (.*)\. Stop any Pi that has the session, then copy (.*) over the session file\. If the session has newer turns, keep them: don't copy, apply the batch again$/);
-		assert.equal(copy?.[1], reason, message);
-		copyFileSync(copy[2], session);
+		let said;
+		assert.throws(() => replacing(fault, () => applyNow(session, batch, { say: (text) => (said = text), ...options })), {
+			message: `The edit is not in place as planned: ${reason}. Stop any Pi that has the session, then undo the edit with the truncate command above. If the session has newer turns, keep them: don't undo, apply the batch again`,
+		});
+		undo(said);
 		assert(readFileSync(session).equals(before), reason);
 		applyNow(session, batch);
 	}
@@ -164,23 +160,25 @@ test("a turn that lands just before the write is not passed over in silence", ()
 	assert(readFileSync(session, "utf8").includes("ANSWER to WORK-4 meanwhile"));
 });
 
-test("without a copy, nothing is written; the caller can say where it goes", () => {
-	const { directory, session } = stoppedSession();
-	const batch = batchFor(directory, session);
+test("the printed command undoes a finished edit exactly, in a folder with a quote in its name", () => {
+	const { directory, session: original } = stoppedSession();
+	const session = join(directory, "it's here", basename(original));
+	mkdirSync(dirname(session));
+	renameSync(original, session);
 	const before = readFileSync(session);
-	const copy = join(directory, "it's my copy");
-	writeFileSync(copy, "another file");
-	const refused = offline(directory, ["apply", session, batch, copy]);
-	assert.match(refused.stderr, /EEXIST/);
+	const said = [];
+	applyNow(session, batchFor(directory, session), { say: (text) => said.push(text) });
+	assert(!readFileSync(session).equals(before));
+	undo(said.join("\n"));
 	assert(readFileSync(session).equals(before));
-	assert.equal(readFileSync(copy, "utf8"), "another file");
-	assert.throws(() => applyNow(session, batch, { copyPath: join(directory, "no-folder", "copy") }), /ENOENT/);
-	assert(readFileSync(session).equals(before));
-	rmSync(copy);
-	const run = offline(directory, ["apply", session, batch, "it's my copy"]);
-	assert.equal(run.code, 0, run.stderr);
-	assert.equal(copyIn(run.stdout), copy);
-	assert(readFileSync(copy).equals(before));
+});
+
+test("a history larger than a pipe holds reaches a slow reader whole", () => {
+	const { directory, session } = stoppedSession();
+	applyNow(session, batchFor(directory, session, { operations: [{ id: messagesOf(session, "user")[1].id, replacement: "x".repeat(300_000) }] }));
+	const run = spawnSync("sh", ["-c", '"$0" read "$1" | (sleep 2; cat)', command, session], { cwd: directory, encoding: "utf8", env: environmentOf(directory) });
+	assert(run.stdout.includes("x".repeat(300_000)), run.stderr);
+	assert(run.stdout.includes("ANSWER to WORK-3 next"), run.stderr);
 });
 
 test("a session file that disappears just before the write is not created anew", () => {
@@ -210,7 +208,8 @@ test("a last line cut short is refused, not repaired; an earlier one is skipped,
 	const batch = batchFor(directory, session);
 	appendFileSync(session, '{"type":"message","id":"aaaa');
 	assertRefused(directory, session, batch, /ends in the middle of a line/);
-	const read = offline(directory, ["read", session, join(directory, "history.jsonl")]);
+	const read = offline(directory, ["read", session]);
+	assert.equal(read.stdout, "");
 	assert.match(read.stderr, /ends in the middle of a line/);
 	appendFileSync(session, "\nnull\n");
 	applyNow(session, batch);
@@ -232,19 +231,6 @@ test("a session stopped in the middle of a call is refused until the batch remov
 	applyNow(session, batchFor(directory, session, { operations: [...operations, { id: hanging().id, replacement: null }] }));
 });
 
-test("a batch can be rehearsed on a fork, which has another session ID", () => {
-	const { directory, session } = stoppedSession();
-	const before = readFileSync(session);
-	const batch = batchFor(directory, session);
-	const rehearsal = room();
-	execFileSync(pi, ["-p", ...targetArguments(rehearsal, { selfEdit: false, args: ["--fork", session] }), "CHECK"], { cwd: rehearsal, env: environmentOf(rehearsal), stdio: "pipe" });
-	const fork = sessionIn(rehearsal);
-	assert.notEqual(rowsOf(fork)[0].id, rowsOf(session)[0].id);
-	applyNow(fork, batch);
-	assert(nextRequest(rehearsal, fork).fitted);
-	assert(readFileSync(session).equals(before));
-});
-
 test("a session is found by the start of its ID, and an ambiguous, unknown or outdated one is refused", () => {
 	const { directory, session } = stoppedSession();
 	const folder = join(directory, "agent", "sessions", "--project--");
@@ -252,18 +238,17 @@ test("a session is found by the start of its ID, and an ambiguous, unknown or ou
 	const id = rowsOf(session)[0].id;
 	const stored = join(folder, basename(session));
 	renameSync(session, stored);
-	const run = (reference, output) => offline(directory, ["read", reference, join(directory, output)]);
-	assert.match(run(id.slice(0, 13), "one.jsonl").stdout, new RegExp(`the history of ${id}`));
-	assert.match(run("ffffffff", "none.jsonl").stderr, /no session in .* whose ID starts with it/);
+	const run = (reference) => offline(directory, ["read", reference]);
+	assert.match(run(id.slice(0, 13)).stderr, new RegExp(`The history of ${id}`));
+	assert.match(run("ffffffff").stderr, /no session in .* whose ID starts with it/);
 	writeFileSync(join(folder, `2026-01-01T00-00-00-000Z_${id.slice(0, 13)}-other.jsonl`), "");
-	assert.match(run(id.slice(0, 13), "two.jsonl").stderr, /2 sessions have an ID that starts with/);
+	assert.match(run(id.slice(0, 13)).stderr, /2 sessions have an ID that starts with/);
 	const old = join(directory, "old.jsonl");
 	writeFileSync(old, `${JSON.stringify({ type: "session", version: 2, id: "old", cwd: directory })}\n`);
-	assert.match(run(old, "old-history.jsonl").stderr, /old\.jsonl is not a version 3 Pi session/);
+	assert.match(run(old).stderr, /old\.jsonl is not a version 3 Pi session/);
 	const doubled = join(directory, "doubled.jsonl");
 	writeFileSync(doubled, `${readFileSync(stored, "utf8")}${JSON.stringify(rowsOf(stored)[0])}\n`);
-	assert.match(run(doubled, "doubled-history.jsonl").stderr, /has more than one session header/);
-	assert.match(run(id, "one.jsonl").stderr, /EEXIST/, "an existing file should not be overwritten");
+	assert.match(run(doubled).stderr, /has more than one session header/);
 });
 
 test("a session any other process has open is refused, naming the process", async () => {
@@ -294,10 +279,9 @@ test("the packed package runs the command with nothing but pi on the path", () =
 	execFileSync("tar", ["-xzf", join(packed, filename), "-C", packed]);
 	const script = join(packed, "package/skills/fit-context/offline.sh");
 	assert(statSync(script).mode & 0o100, "offline.sh should be executable");
-	const history = join(directory, "history.jsonl");
-	const run = spawnSync(script, ["read", session, history], { cwd: directory, encoding: "utf8", env: environmentOf(directory) });
+	const run = spawnSync(script, ["read", session], { cwd: directory, encoding: "utf8", env: environmentOf(directory) });
 	assert.equal(run.status, 0, run.stderr);
-	assert(existsSync(history));
+	assert(run.stdout.includes("ANSWER to WORK-3 next"));
 	const usage = spawnSync(script, ["--help"], { cwd: directory, encoding: "utf8", env: environmentOf(directory) });
 	assert.match(usage.stderr, /^Usage:\n {2}offline\.sh read/);
 });

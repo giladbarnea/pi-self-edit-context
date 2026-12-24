@@ -178,26 +178,7 @@ Check tool pairing, message order, unchanged user wording, refreshed files again
 
 **Offline: you edit the stopped session's JSONL.** Nothing is prepared for the target to act on. Like surgery under full anesthesia, you append the batch to the session file while the target is stopped, and it wakes up in its new Window with no action needed. Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
 
-Use `offline.sh` in this skill's folder. `read` and `check` do not change the session, so they are safe while the target runs:
-
-```sh
-offline.sh read <session> history.jsonl
-offline.sh check <session> batch.json window.jsonl
-offline.sh apply <session> batch.json
-```
-
-`read` writes one line per conversation Entry: its ID, block IDs, content and state (`visible`, `replaced`, `removed` or `compacted`), with the original of anything an edit changed. It prints the leaf, the last Entry you have read. The batch names it:
-
-```json
-{ "leaf": "<ID>", "mergeSystemMessages": true, "operations": ["<what edit_context takes>"] }
-```
-
-`mergeSystemMessages` is only available offline. Over time, a session stacks up system messages that update the prompt and the tool declarations. Each one stays in the context, so together they waste tokens and contradict each other. The merge leaves a single one with the current prompt and tool declarations.
-
-1. Compile with `read` and `check` while the target remains available, and inspect the new Window that `check` writes. To rehearse, `apply` the same batch to a fork made with `pi --fork`, which keeps the Entry IDs. Agree on a bounded pause.
-2. After a completed turn, stop the target cleanly. Read the pane and verify the foreground process is the shell. `apply` refuses while a Pi with Self Edit has the session open, but it cannot see a Pi without it or with an older version, and that Pi would silently lose the fit.
-3. Run `apply`. It keeps turns newer than `leaf`. It refuses and writes nothing if the Window was edited after `leaf` or if the batch would break it. It first copies the session file to a new file next to the batch and says where. Then it writes, and waits to see whether a Pi was already starting, so let it finish. If it is interrupted or says that the edit is not in place, stop any Pi that has the session and copy that file over the session file. If the session has newer turns, that would lose them: `apply` the same batch again instead.
-4. Confirm the shell is still in front before reopening the same session. A command sent to a running Pi becomes a user message. After the restart, run `read` again and check that the Entries you edited are still `replaced` or `removed`. If they are not, a Pi wrote from the old Window and hid the fit: stop it and `apply` the same batch again. Verify the session's dependencies too, then delete the copy.
+To fit a stopped session, read [offline.md](offline.md): it has the command, `offline.sh`, and the steps.
 
 An edit does not start the next turn. When the agent should continue, give it the saved fork summary and the step in progress:
 
@@ -205,4 +186,4 @@ An edit does not start the next turn. When the agent should continue, give it th
 
 ### Fitting the context of a session while it's running
 
-Fit a fixed snapshot, not the live file, and leave the tail the target keeps writing alone. When the batch is ready, stop the target, run the same steps on the new tail only, merge it into the batch with the tail's last Entry as `leaf`, and `check` against the stopped file.
+Fit a fixed snapshot, not the live file, and leave the tail the target keeps writing alone. When the batch is ready, stop the target, run the same steps on the new tail only, merge it into the batch, and compile against the stopped file.

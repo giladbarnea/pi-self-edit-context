@@ -1,8 +1,8 @@
 // Edits the session file of a stopped Pi: reads its history, compiles a batch with edit_context's compiler, and appends the result.
 // Nothing here is part of the extension; skills/fit-context/offline-command.ts gives it a command line.
 import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, writeSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
+import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { estimateTokens, getAgentDir, sessionEntryToContextMessages, SessionManager, type SessionEntry, type SessionHeader, type SessionProjection } from "@earendil-works/pi-coding-agent";
 import { asBlocks, compileOperations, isEditable, originalContent, stableBlockIds, validateProjection, visibleEntries, type Block, type Operation } from "./compile.ts";
@@ -43,7 +43,7 @@ function load(path: string): Session {
 		} catch {}
 		start = end + 1;
 	}
-	if (start < bytes.length) throw new Error(`${path} ends in the middle of a line. If a Pi has the session open, wait and try again. If an apply was interrupted, put back the copy it made. Otherwise opening the session in Pi repairs the line`);
+	if (start < bytes.length) throw new Error(`${path} ends in the middle of a line. If a Pi has the session open, wait and try again. If an apply was interrupted, undo it with the truncate command it printed. Otherwise opening the session in Pi repairs the line`);
 	const [header, ...entries] = records as [SessionHeader, ...SessionEntry[]];
 	if (header?.type !== "session" || header.version !== 3) throw new Error(`${path} is not a version 3 Pi session`);
 	if (entries.some(({ type }) => (type as string) === "session")) throw new Error(`${path} has more than one session header`);
@@ -132,11 +132,11 @@ function withIds(ids: string[], blocks: Block[]): object[] {
 	});
 }
 
-/** One line of JSON per message: what it is, whether the window has it, its blocks by ID, and its original when an edit changed it. */
-function historyOf(entries: SessionEntry[], projection: SessionProjection): string {
+/** One row per message: what it is, whether the window has it, its blocks by ID, and its original when an edit changed it. */
+function historyOf(entries: SessionEntry[], projection: SessionProjection): object[] {
 	const projected = new Map(projection.entries.map((entry) => [entry.sourceEntry.id, entry]));
 	const removed = new Map(projection.entries.flatMap(({ sourceEntry }) => (sourceEntry.type === "context_edit" ? [[sourceEntry.targetId, sourceEntry.replacement === null] as const] : [])));
-	const rows = entries.flatMap((entry, index): object[] => {
+	return entries.flatMap((entry, index): object[] => {
 		const stored = sessionEntryToContextMessages(entry).at(-1);
 		if (!stored) return [];
 		const current = projected.get(entry.id)?.messages.at(-1);
@@ -152,46 +152,52 @@ function historyOf(entries: SessionEntry[], projection: SessionProjection): stri
 		const visible = { ...head, tokens: estimateTokens(current), content };
 		return [isDeepStrictEqual(now, blocks) ? { ...visible, state: "visible" } : { ...visible, state: "replaced", original }];
 	});
-	return rows.map((row) => `${JSON.stringify(row)}\n`).join("");
 }
 
-/** Session text is private, and an existing file may be another fit's record. */
-function writeNew(path: string, text: string): void {
-	writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+/** Not console.log, which Pi sends to stderr in print mode. Pi's stdout can be non-blocking, so a slow reader needs waiting for. */
+function print(file: 1 | 2, text: string): void {
+	const bytes = Buffer.from(`${text}\n`);
+	for (let done = 0; done < bytes.length;) {
+		try { done += writeSync(file, bytes, done); } catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
+			sleep(0.01);
+		}
+	}
 }
 
-export function read(path: string, outputPath: string): string {
+function sleep(seconds: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
+}
+
+/** The rows go to stdout as JSON Lines, and what they are to stderr. */
+function show(rows: object[], summary: string): void {
+	for (const row of rows) print(1, JSON.stringify(row));
+	print(2, summary);
+}
+
+export function read(path: string): void {
 	const manager = managerOf(load(path));
 	const projection = manager.buildSessionProjection();
-	writeNew(outputPath, historyOf(manager.getBranch(), projection));
-	return `${outputPath}: the history of ${manager.getSessionId()}, window ${thousands(tokensOf(projection))} est. Leaf: ${manager.getLeafId()}`;
+	show(historyOf(manager.getBranch(), projection), `The history of ${manager.getSessionId()}, window ${thousands(tokensOf(projection))} est. Leaf: ${manager.getLeafId()}`);
 }
 
-export function check(path: string, batchPath: string, outputPath: string): string {
+export function check(path: string, batchPath: string): void {
 	const { records, base, projection, effects } = compile(load(path), readBatch(batchPath));
-	writeNew(outputPath, historyOf(visibleEntries(projection).map(({ sourceEntry }) => sourceEntry), projection));
 	const implied = effects.length === 0 ? "" : `\nImplied effects: ${effects.join("; ")}.`;
-	return `Accepted, nothing written to the session. ${records.length} records would be added; window ${thousands(tokensOf(base))} → ${thousands(tokensOf(projection))} est. The new window is in ${outputPath}.${implied}`;
+	show(historyOf(visibleEntries(projection).map(({ sourceEntry }) => sourceEntry), projection), `Accepted, nothing written to the session. ${records.length} records would be added; window ${thousands(tokensOf(base))} → ${thousands(tokensOf(projection))} est.${implied}`);
 }
 
-type ApplyOptions = { copyPath?: string; holders?: typeof holdersOf; waitSeconds?: number; say?: (text: string) => void };
+type ApplyOptions = { holders?: typeof holdersOf; waitSeconds?: number; say?: (text: string) => void };
 
-/** A new file next to the batch. Its name doesn't end in .jsonl, so nothing takes it for a session. */
-function defaultCopyPath(path: string, batchPath: string): string {
-	return join(dirname(batchPath), `${basename(path)}.before-${new Date().toISOString().replaceAll(/[:.]/g, "-")}`);
-}
-
-/** Copy the session, append the batch and check that it is in place. After a failure or an interruption, the copy is the way back. Tests replace the last three options. */
-export function apply(path: string, batchPath: string, { copyPath = defaultCopyPath(path, batchPath), holders = holdersOf, waitSeconds = LATE_START_SECONDS, say = (text) => writeFileSync(1, `${text}\n`) }: ApplyOptions = {}): string {
-	const copy = resolve(copyPath);
+/** Append the batch and check that it is in place. It changes no earlier byte, so cutting the file back to its old size undoes it. Tests replace the options. */
+export function apply(path: string, batchPath: string, { holders = holdersOf, waitSeconds = LATE_START_SECONDS, say = (text) => print(1, text) }: ApplyOptions = {}): void {
 	const session = load(path);
 	const { records, base, projection } = compile(session, readBatch(batchPath));
 	const bytes = Buffer.from(records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 	const found = holders(path);
 	if (found.length > 0) throw new Error(`Nothing written: process ${named(found)} has this session open. Stop it first`);
-	copyFileSync(path, copy, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-	chmodSync(copy, 0o600);
-	say(`Adding ${records.length} records to ${path}. Window ${thousands(tokensOf(base))} → ${thousands(tokensOf(projection))} est.\nThe session as it was is in ${copy}. If this is interrupted, stop any Pi that has the session, then copy that file over the session file, unless the session has newer turns.\nDon't start the session until this says "Done", in about ${waitSeconds} seconds.`);
+	// Before the write, so that it is there after an interruption too.
+	say(`Adding ${records.length} records to ${path}. Window ${thousands(tokensOf(base))} → ${thousands(tokensOf(projection))} est.\nUntil the session's next turn, this undoes it exactly, also after an interruption. Later, it would cut off the newer turns. Stop any Pi that has the session first:\ntruncate -s ${session.size} '${path.replaceAll("'", "'\\''")}'\nDon't start the session until this says "Done", in about ${waitSeconds} seconds.`);
 	if (statSync(path).size !== session.size) throw new Error("Nothing written: the session changed while the batch was being checked. Something still writes to it");
 	try {
 		const file = openSync(path, "a");
@@ -200,14 +206,14 @@ export function apply(path: string, batchPath: string, { copyPath = defaultCopyP
 		closeSync(file);
 		if (written < bytes.length) throw new Error("the disk took only part of it");
 		// A Pi that read the session before the write shows up when it has loaded its extensions.
-		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitSeconds * 1000);
+		sleep(waitSeconds);
 		const after = load(path);
 		if (after.size !== session.size + bytes.length) throw new Error("something else wrote to the session at the same moment");
 		if (!isDeepStrictEqual(managerOf(after).buildSessionProjection().messages, projection.messages)) throw new Error("the window is not the one that was checked");
 		const late = holders(path);
 		if (late.length > 0) throw new Error(`process ${named(late)} opened the session at the same moment`);
 	} catch (error) {
-		throw new Error(`The edit is not in place as planned: ${(error as Error).message}. Stop any Pi that has the session, then copy ${copy} over the session file. If the session has newer turns, keep them: don't copy, apply the batch again`);
+		throw new Error(`The edit is not in place as planned: ${(error as Error).message}. Stop any Pi that has the session, then undo the edit with the truncate command above. If the session has newer turns, keep them: don't undo, apply the batch again`);
 	}
-	return "Done. Nothing else has the session open.";
+	say("Done. Nothing else has the session open.");
 }
