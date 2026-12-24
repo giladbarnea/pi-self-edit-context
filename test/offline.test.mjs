@@ -68,7 +68,7 @@ test("a stopped session wakes up in the checked window, with one system message 
 
 	const applied = offline(directory, ["apply", session, batch]);
 	assert.equal(applied.code, 0, applied.stderr);
-	assert.match(applied.stdout, /^Adding \d+ records to .*\nUntil the session's next turn, .*\ntruncate -s \d+ .*\nDon't start the session until this says "Done", in about 10 seconds\.\nDone\./);
+	assert.match(applied.stdout, /^Adding \d+ records to .*\nTo undo this, .*\ntruncate -s \d+ .*\nDon't start the session until this says "Done", in about 10 seconds\.\nDone\./);
 	assert(readFileSync(session).subarray(0, before.length).equals(before), "apply changed earlier bytes");
 	assert.deepEqual(readdirSync(dirname(batch)), ["batch.json"], "apply left another file");
 	const firstNewEntry = entriesOf(session).length;
@@ -142,7 +142,7 @@ test("after a write that fails, is cut short or can't be checked, the printed co
 		const before = readFileSync(session);
 		let said;
 		assert.throws(() => replacing(fault, () => applyNow(session, batch, { say: (text) => (said = text), ...options })), {
-			message: `The edit is not in place as planned: ${reason}. Stop any Pi that has the session, then undo the edit with the truncate command above. If the session has newer turns, keep them: don't undo, apply the batch again`,
+			message: `The edit is not in place as planned: ${reason}. Stop any Pi that has the session. If the session has newer turns, don't undo the edit, apply the batch again. Otherwise undo it with the truncate command above`,
 		});
 		undo(said);
 		assert(readFileSync(session).equals(before), reason);
@@ -156,7 +156,7 @@ test("a turn that lands just before the write is not passed over in silence", ()
 		turn(directory, "WORK-4 meanwhile", { session, selfEdit: false });
 		return original(...args);
 	};
-	assert.throws(() => replacing({ writeSync: afterTurn }, () => applyNow(session, batchFor(directory, session))), /not in place as planned: something else wrote to the session at the same moment/);
+	assert.throws(() => replacing({ writeSync: afterTurn }, () => applyNow(session, batchFor(directory, session))), /not in place as planned: something else wrote to the session at the same moment\. Stop any Pi that has the session\. Don't undo the edit/);
 	assert(readFileSync(session, "utf8").includes("ANSWER to WORK-4 meanwhile"));
 });
 
@@ -183,7 +183,7 @@ test("a history larger than a pipe holds reaches a slow reader whole", () => {
 
 test("a session file that disappears just before the write is not created anew", () => {
 	const { directory, session } = stoppedSession();
-	assert.throws(() => applyNow(session, batchFor(directory, session), { say: () => rmSync(session, { force: true }) }), /ENOENT/);
+	assert.throws(() => applyNow(session, batchFor(directory, session), { holders: () => { rmSync(session); return []; } }), /ENOENT/);
 	assert(!existsSync(session));
 });
 
@@ -267,7 +267,9 @@ test("a Pi without Self Edit that takes a turn while the batch is being checked:
 		turn(directory, "WORK-4 meanwhile", { session, selfEdit: false });
 		return holdersOf(path);
 	};
-	assert.throws(() => applyNow(session, batch, { holders }), /Nothing written: the session changed while the batch was being checked/);
+	const said = [];
+	assert.throws(() => applyNow(session, batch, { holders, say: (text) => said.push(text) }), /Nothing written: the session changed while the batch was being checked/);
+	assert.deepEqual(said, [], "a refusal must not show the command that would cut off the turn");
 	assert(!entriesOf(session).some(({ type }) => type === "context_edit"));
 });
 

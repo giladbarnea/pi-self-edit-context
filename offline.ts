@@ -1,7 +1,7 @@
 // Edits the session file of a stopped Pi: reads its history, compiles a batch with edit_context's compiler, and appends the result.
 // Nothing here is part of the extension; skills/fit-context/offline-command.ts gives it a command line.
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
+import { constants, existsSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { estimateTokens, getAgentDir, sessionEntryToContextMessages, SessionManager, type SessionEntry, type SessionHeader, type SessionProjection } from "@earendil-works/pi-coding-agent";
@@ -43,7 +43,7 @@ function load(path: string): Session {
 		} catch {}
 		start = end + 1;
 	}
-	if (start < bytes.length) throw new Error(`${path} ends in the middle of a line. If a Pi has the session open, wait and try again. If an apply was interrupted, undo it with the truncate command it printed. Otherwise opening the session in Pi repairs the line`);
+	if (start < bytes.length) throw new Error(`${path} ends in the middle of a line. If a Pi has the session open, wait and try again. If an apply was interrupted and no turn was taken since, undo it with the truncate command it printed. Otherwise opening the session in Pi repairs the line`);
 	const [header, ...entries] = records as [SessionHeader, ...SessionEntry[]];
 	if (header?.type !== "session" || header.version !== 3) throw new Error(`${path} is not a version 3 Pi session`);
 	if (entries.some(({ type }) => (type as string) === "session")) throw new Error(`${path} has more than one session header`);
@@ -160,7 +160,7 @@ function print(file: 1 | 2, text: string): void {
 	for (let done = 0; done < bytes.length;) {
 		try { done += writeSync(file, bytes, done); } catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
-			sleep(0.01);
+			sleep(0.001);
 		}
 	}
 }
@@ -196,24 +196,29 @@ export function apply(path: string, batchPath: string, { holders = holdersOf, wa
 	const bytes = Buffer.from(records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 	const found = holders(path);
 	if (found.length > 0) throw new Error(`Nothing written: process ${named(found)} has this session open. Stop it first`);
-	// Before the write, so that it is there after an interruption too.
-	say(`Adding ${records.length} records to ${path}. Window ${thousands(tokensOf(base))} → ${thousands(tokensOf(projection))} est.\nUntil the session's next turn, this undoes it exactly, also after an interruption. Later, it would cut off the newer turns. Stop any Pi that has the session first:\ntruncate -s ${session.size} '${path.replaceAll("'", "'\\''")}'\nDon't start the session until this says "Done", in about ${waitSeconds} seconds.`);
-	if (statSync(path).size !== session.size) throw new Error("Nothing written: the session changed while the batch was being checked. Something still writes to it");
+	// Not "a", which would create a file that is gone.
+	const file = openSync(path, constants.O_WRONLY | constants.O_APPEND);
+	if (fstatSync(file).size !== session.size) throw new Error("Nothing written: the session changed while the batch was being checked. Something still writes to it");
+	// Before the write, for an interruption, but after the last refusal: what made us refuse may be a turn, and undoing would cut it off.
+	say(`Adding ${records.length} records to ${path}. Window ${thousands(tokensOf(base))} → ${thousands(tokensOf(projection))} est.\nTo undo this, also after an interruption, stop any Pi that has the session. If the session has newer turns by then, don't undo: that would cut them off. Otherwise run:\ntruncate -s ${session.size} '${path.replaceAll("'", "'\\''")}'\nDon't start the session until this says "Done", in about ${waitSeconds} seconds.`);
+	let written = 0;
+	const onlyOurs = (): boolean => statSync(path, { throwIfNoEntry: false })?.size === session.size + written;
 	try {
-		const file = openSync(path, "a");
-		const written = writeSync(file, bytes);
+		written = writeSync(file, bytes);
 		fsyncSync(file);
-		closeSync(file);
 		if (written < bytes.length) throw new Error("the disk took only part of it");
 		// A Pi that read the session before the write shows up when it has loaded its extensions.
 		sleep(waitSeconds);
-		const after = load(path);
-		if (after.size !== session.size + bytes.length) throw new Error("something else wrote to the session at the same moment");
-		if (!isDeepStrictEqual(managerOf(after).buildSessionProjection().messages, projection.messages)) throw new Error("the window is not the one that was checked");
+		if (!onlyOurs()) throw new Error("something else wrote to the session at the same moment");
+		if (!isDeepStrictEqual(managerOf(load(path)).buildSessionProjection().messages, projection.messages)) throw new Error("the window is not the one that was checked");
 		const late = holders(path);
 		if (late.length > 0) throw new Error(`process ${named(late)} opened the session at the same moment`);
 	} catch (error) {
-		throw new Error(`The edit is not in place as planned: ${(error as Error).message}. Stop any Pi that has the session, then undo the edit with the truncate command above. If the session has newer turns, keep them: don't undo, apply the batch again`);
+		// Not left to the fitter when something else wrote: the edit can hide a turn from read.
+		const next = onlyOurs()
+			? "If the session has newer turns, don't undo the edit, apply the batch again. Otherwise undo it with the truncate command above"
+			: "Don't undo the edit, that would cut off what was written. Apply the batch again";
+		throw new Error(`The edit is not in place as planned: ${(error as Error).message}. Stop any Pi that has the session. ${next}`);
 	}
 	say("Done. Nothing else has the session open.");
 }
