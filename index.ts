@@ -14,7 +14,7 @@ import { editTable, outlineTable, readTable, statsRenderers } from "./render.ts"
 import {
 	asBlocks, blockIdsOf, compileOperations, isEditable, operationLabel, originalContent, pairResults,
 	positionalBlockIds, rangesOf, replayedOf, systemOrderProblems, validateProjection, visibleEntries,
-	type Block, type ContextEdit, type Draft, type Operation, type ProjectedEntry, type Range,
+	type Block, type ContextEdit, type Draft, type Operation, type ProjectedEntry,
 } from "./compile.ts";
 import { holdSessionFile } from "./session-file.ts";
 
