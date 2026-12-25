@@ -2,7 +2,7 @@
 
 <!-- Pi shows new entries after an update: what's new for the user (improvements, fixes, breaking changes), in one to three short lines. Add yours at the top, under "## Unreleased"; the release writes the version number. -->
 
-## Unreleased
+## 0.1.16
 
 - New: the `fit-context` skill has a command, `offline.sh`, that fits a stopped session. Offline fits no longer need another tool.
 - Self Edit now keeps its session's file open while Pi runs, so `offline.sh` can refuse a session that is in use.
