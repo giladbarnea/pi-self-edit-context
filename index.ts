@@ -521,7 +521,7 @@ function foldedReadNote(read: FoldableCall): string {
  */
 function outlineSummary(text: string): string {
 	const shown = text.match(/^(\d+) entries shown \((~[^)]+)\)(, from \S+ to \S+(?=, of ))?(?:.*?, (\d+ removed by edits) shown in place)?/);
-	// Until 0.1.15, {removed: true} gave a list instead; a session can still hold one until late January 2027.
+	// Until 0.1.16, {removed: true} gave a list instead; a session can still hold one until late January 2027.
 	if (!shown) return "listed the entries removed by edits";
 	return `showed ${shown[1]} entries (${shown[2]})${shown[4] ? ` and ${shown[4]}` : ""}${shown[3] ?? ""}`;
 }
