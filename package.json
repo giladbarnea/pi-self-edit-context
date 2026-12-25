@@ -24,6 +24,8 @@
     "index.ts",
     "compile.ts",
     "render.ts",
+    "session-file.ts",
+    "offline.ts",
     "skills",
     "CHANGELOG.md",
     "README.md",

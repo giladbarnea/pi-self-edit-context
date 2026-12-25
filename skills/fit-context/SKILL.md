@@ -138,8 +138,11 @@ For every Mode C fit, ask the human where to save the records: a private subdire
 
 **Save only what the next fit needs, and prefer pointers over data.**
 
+> The first two items in the following list describe example items: "The Arc [...] and applied session", and "such as [...] rendered Windows." These aren't complete and aren't gospel. They are only example items. Use common sense.
+
 - **Save** the results of AI inference that would otherwise have to be generated again: the Arc and Chapter map, MADSAFE items with source IDs, and decisions with reasons. Add the last classified Entry ID and fingerprints of the source and applied session.
-- **Do not save** what the session JSONL already holds, or what tool calls can derive from it deterministically, such as session copies, the flattened History and rendered Windows. Point to the Entry IDs instead.
+- **Do not save** what the session JSONL already holds, or what the fitter can perform tool calls to derive from it deterministically, such as session copies, the flattened History and rendered Windows. Point to the Entry IDs instead.
+- The consideration is about **minimizing unnecessary disk usage and information duplication**.
 
 ## Compile and verify
 
@@ -173,15 +176,9 @@ Check tool pairing, message order, unchanged user wording, refreshed files again
 
 **Online: the target applies the batch itself.** Write the batch as a JSON file of `edit_context` operations. The target loads it inside Code Mode, previews it with `dryRun: true`, checks the effects, including automatic folds of earlier outlines and reads, and applies the exact plan with `{apply: planId}`. Code Mode is an opt-in Pi setting, so check that the target has it. A running agent cannot edit its own in-flight message. The next request rebuilds the prompt cache from the earliest change.
 
-**Offline: you edit the stopped session's JSONL.** Nothing is prepared for the target to act on. Like surgery under full anesthesia, you append the `context_edit` entries and any other records to the session file while it is stopped, and the target wakes up in its new Window with no action needed. Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
+**Offline: you edit the stopped session's JSONL.** Nothing is prepared for the target to act on. Like surgery under full anesthesia, you append the batch to the session file while the target is stopped, and it wakes up in its new Window with no action needed. Suggest this only when talking directly to a human who can coordinate the pause through a terminal multiplexer such as Herdr or tmux. The agent cannot supervise its own fit while stopped. Its teams may stop too.
 
-Offline also unlocks system messages, which `edit_context` cannot touch. Over time, a session stacks up system messages that update the prompt and the tool declarations. Each one stays in the context, so together they waste tokens and contradict each other. When you edit offline, leave a single, up-to-date system message with the current prompt and tool declarations. Pi's retain-all compaction does this: `SessionManager.appendCompaction(summary, <first message entry ID>, …)` writes the replayed system message at the compaction point and drops the earlier ones from the kept history. Check that no other entry is lost or changed.
-
-1. Prepare and test on a copy while the target remains available. Agree on a bounded pause.
-2. After a completed turn, stop the target cleanly. Read the pane and verify the foreground process is the shell. Check for another writer.
-3. Compare the stopped file’s fingerprint with the checked snapshot. If it changed, recompile against the stopped file and verify all newer work survives. On an incompatible change, stop the apply.
-4. Use a verified backup, append only the checked records and verify the reloaded Window against the preview. Never substitute the old copy for the live file. If you use `jsonl-toolkit`, compile with `session.operations(operations)` and inspect `change.check().context` and `change.effects` before `change.apply()`.
-5. Confirm the shell is still in front before reopening the same session. A command sent to a running Pi becomes a user message. Verify the session and its dependencies after restart.
+To fit a stopped session, read [offline.md](offline.md): it has the command, `offline.sh`, and the steps.
 
 An edit does not start the next turn. When the agent should continue, give it the saved fork summary and the step in progress:
 
