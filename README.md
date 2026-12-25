@@ -55,7 +55,7 @@ Not a way to erase secrets: the session file still holds them.
 - **`{foldRange: {from, to, note, summary?}}`:** fold the visible editable entries between the two IDs, inclusive. The note indexes the fold for curators. Only the optional summary replaces content in the conversation. To summarize just one entry, replace it.
 - **`{dropThinking: {before, except?}}`:** drop older thinking blocks.
 - **`{restore: entryId}`:** bring back the stored original and any tool partners, not the rest of a fold.
-- **`{restoreRange: foldId}`:** restore a fold’s original members. Get the fold ID from `context_outline({removed: true})`.
+- **`{restoreRange: foldId}`:** restore a fold’s original members. Get the fold ID from `context_outline({hidden: true})`, which shows each fold where its entries were.
 
 Add `dryRun: true` to preview; `{apply: planId}` commits that plan. Each result renders in the transcript as a compact table.
 

@@ -2,6 +2,11 @@
 
 <!-- Pi shows new entries after an update: what's new for the user (improvements, fixes, breaking changes), in one to three short lines. Add yours at the top, under "## Unreleased"; the release writes the version number. -->
 
+## Unreleased
+
+- `context_outline({hidden: true})` shows folds where their entries were, with their IDs and notes. It replaces `{removed: true}`.
+- Faster in very long sessions: a tool round no longer makes Pi read the whole session again for Self Edit, unless an edit is waiting.
+
 ## 0.1.16
 
 - New: the `fit-context` skill has a command, `offline.sh`, that fits a stopped session. Offline fits no longer need another tool.

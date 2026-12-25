@@ -102,15 +102,21 @@ for (const seed of SEEDS) {
 			}
 		}
 
-		// Every outline's header count of removed entries matches the removed list taken at the same moment.
+		// {hidden: true} adds exactly the removed entries the header counts, each once under a fold that counts it, and changes no other line.
 		for (const entry of entries) {
 			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
 			const outlineCalls = entry.message.content.filter((block) => block.type === "toolCall" && block.name === "context_outline");
 			if (outlineCalls.length !== 2) continue;
-			const [outlineText, removedText] = outlineCalls.map((block) => textOf(entries.find((candidate) => candidate.type === "message" && candidate.message.toolCallId === block.id).message.content));
+			const [outlineText, hiddenText] = outlineCalls.map((block) => textOf(entries.find((candidate) => candidate.type === "message" && candidate.message.toolCallId === block.id).message.content));
 			const headerCount = Number(outlineText.split("\n")[0].match(/, (\d+) removed by edits/)?.[1] ?? 0);
-			const listCount = removedText.split("\n").filter((line) => /^- [0-9a-f]{8} /.test(line)).length;
-			assert.equal(headerCount, listCount, `outline header and removed list disagree ${where}`);
+			const [, ...hiddenLines] = hiddenText.split("\n");
+			const removedIds = hiddenLines.flatMap((line) => line.match(/^  - ([0-9a-f]{8}) /)?.[1] ?? []);
+			const foldCounts = hiddenLines.flatMap((line) => line.match(/^- fold [0-9a-f]{8}, (\d+) entr/)?.[1] ?? []).map(Number);
+			assert.equal(new Set(removedIds).size, headerCount, `the header and the hidden entries disagree ${where}:\n${hiddenText}`);
+			assert.equal(removedIds.length, headerCount, `a hidden entry is listed twice ${where}:\n${hiddenText}`);
+			assert.equal(foldCounts.reduce((sum, count) => sum + count, 0), headerCount, `the folds' counts disagree with the header ${where}:\n${hiddenText}`);
+			const visibleLines = hiddenLines.filter((line) => !/^- fold |^  - [0-9a-f]{8} /.test(line));
+			assert.deepEqual(visibleLines, outlineText.split("\n").slice(1), `{hidden: true} changed a line of what is in context ${where}`);
 		}
 
 		// After restoring everything, every non-outline message is back exactly as stored.

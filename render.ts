@@ -31,17 +31,19 @@ const ESTIMATE_NOTE = String.raw`Sizes below are estimates at ~4 characters per 
 
 const OUTLINE_HEADER = new RegExp(
 	String.raw`^(?:(\d+) entries shown \(${SIZE} est\.\)|(\d+) entries shown \(${SIZE} est\.\), from (${ENTRY_ID}) to (${ENTRY_ID}), of (\d+) in context \(${SIZE} est\.\))` +
-		String.raw`(?:, (\d+) removed by edits \(list them with \{"removed": true\}\))?\. Context: ${METER}\. ${ESTIMATE_NOTE}( Entries under [\d.]+k? est\. are collapsed into runs ${REST})?$`,
+		String.raw`(?:, (\d+) removed by edits (?:\((?:list|show) them with \{"(?:removed|hidden)": true\}\)|(shown in place) \(${ANY_SIZE} est\.\)))?\. Context: ${METER}\. ${ESTIMATE_NOTE}( Entries under [\d.]+k? est\. are collapsed into runs ${REST})?$`,
 );
 const SMALL_ENTRIES = /^Small entries \(under [\d.]+k? each\): (\d+) entr(?:y|ies), ~[\d.]+k?, \d+% of the context\.$/;
 const OUTLINE_ENTRY = new RegExp(String.raw`^(    )?- (${ENTRY_ID}) (\w+(?: \(its call is not in context\))?), ${TIME}, ${SIZE} est\.(, not editable)?(?:, edited)?(?:: ${REST})?$`);
 const OUTLINE_BLOCK = new RegExp(String.raw`^  - ${BLOCK_ID} \w+, ${ANY_SIZE} est\.(?:, signed|: ${REST})?$`);
-const OUTLINE_RUN = new RegExp(String.raw`^- … (\d+) entr(?:y|ies) ${ENTRY_ID}(?: → ${ENTRY_ID})?, ${SIZE} est\.(?:, ${ANY_SIZE} est\. in thinking)?$`);
+const BOUNDS = String.raw`${ENTRY_ID}(?: → ${ENTRY_ID})?`;
+/** Entries in context, hidden ones, or both. */
+const OUTLINE_RUN = new RegExp(String.raw`^- …(?: (\d+) entr(?:y|ies) ${BOUNDS}, ${SIZE} est\.(?:, ${ANY_SIZE} est\. in thinking)?)?(?:(?:, and)? (\d+) hidden entr(?:y|ies) ${BOUNDS}, ${SIZE} est\.)?$`);
+const HIDDEN_FOLD = new RegExp(String.raw`^- (?:fold ${ENTRY_ID}|no fold), (\d+) entr(?:y|ies) ${BOUNDS}, ${SIZE} est\. hidden(?:: ${REST})?$`);
+/** An entry listed under its fold, which already counts it. */
+const HIDDEN_ENTRY = new RegExp(String.raw`^  - ${ENTRY_ID} \w+, ${TIME}, ${ANY_SIZE} est\.(?:: ${REST})?$`);
 /** A quoted line of a user message, or a bracketed note where its text is cut; older outlines word the note differently. */
 const USER_CONTINUATION = new RegExp(String.raw`^ {2}(?:\| ${REST}|\[${REST}\])$`);
-const REMOVED_HEADER = /^(\d+) entr(?:y|ies) removed by edits; \{"restore": id\} brings one back:$/;
-const REMOVED_ENTRY = new RegExp(String.raw`^- ${ENTRY_ID} (\w+), ${TIME}, ${SIZE} est\.(?:: ${REST})?$`);
-const NONE_REMOVED = "No entries are removed by edits.";
 
 const READ_PAGE = /^Message (\S+) — characters (\d+)–(\d+) of (\d+)(?:\nNext offset: (\d+))?\n\n([\s\S]+)$/;
 
@@ -90,8 +92,8 @@ function addTo(groups: Map<string, Group>, type: string, entries: number, size: 
 	groups.set(type, { entries: group.entries + entries, tokens: group.tokens + tokensOf(size), locked: group.locked + (locked ? entries : 0) });
 }
 
-/** One row per type, largest first, then the collapsed runs, whose types the outline does not list. */
-function typeRows(groups: Map<string, Group>, runs: Group | undefined): Cell[][] {
+/** One row per type, largest first, then the collapsed runs, whose types the outline does not list, and what edits removed. */
+function typeRows(groups: Map<string, Group>, runs: Group | undefined, hidden: Group | undefined): Cell[][] {
 	const listed = [...groups].sort((left, right) => right[1].tokens - left[1].tokens);
 	const rows = listed.map(([type, group]): Cell[] => [
 		{ text: type },
@@ -100,18 +102,16 @@ function typeRows(groups: Map<string, Group>, runs: Group | undefined): Cell[][]
 		group.locked > 0 ? { text: `${group.locked} not editable`, token: "muted" } : { text: "" },
 	]);
 	if (runs) rows.push([{ text: "in runs", token: "muted" }, { text: String(runs.entries) }, sizeCell(runs.tokens), { text: "types not listed", token: "dim" }]);
+	if (hidden) rows.push([{ text: "hidden", token: "muted" }, { text: String(hidden.entries) }, sizeCell(hidden.tokens), { text: "not in context", token: "dim" }]);
 	return rows;
 }
 
 /** The entries an outline lists, by type; undefined unless every line has a known shape and the counts add up to the header's. */
 export function outlineTable(text: string): Table | undefined {
-	if (text === NONE_REMOVED) return { summary: [{ text: "no entries removed by edits" }], rows: [] };
 	const [first = "", ...rest] = text.split("\n");
-	const removedHeader = REMOVED_HEADER.exec(first);
-	if (removedHeader) return removedTable(Number(removedHeader[1]), rest.filter(line => !line.startsWith("Fold ")));
 	const header = OUTLINE_HEADER.exec(first);
 	if (!header) return undefined;
-	const [, wholeCount, wholeSize, stretchCount, stretchSize, from, to, contextCount, contextSize, removed, meter, collapsed] = header;
+	const [, wholeCount, wholeSize, stretchCount, stretchSize, from, to, contextCount, contextSize, removed, inPlace, meter, collapsed] = header;
 	// Outlines stored before the small-entry total was reported have no such line.
 	const small = collapsed ? SMALL_ENTRIES.exec(rest[0] ?? "") : null;
 	if (small) rest.shift();
@@ -121,16 +121,22 @@ export function outlineTable(text: string): Table | undefined {
 	for (const line of rest) {
 		const entry = OUTLINE_ENTRY.exec(line);
 		const run = OUTLINE_RUN.exec(line);
+		const fold = HIDDEN_FOLD.exec(line);
 		if (entry) {
 			addTo(groups, entry[3]!, 1, entry[4]!, Boolean(entry[5]));
 			lastEntry = entry[1] ? "result" : entry[3]!;
 		} else if (run) {
-			addTo(runs, "in runs", Number(run[1]), run[2]!, false);
+			if (run[1]) addTo(runs, "in runs", Number(run[1]), run[2]!, false);
+			if (run[3]) addTo(runs, "hidden", Number(run[3]), run[4]!, false);
 			lastEntry = "";
-		} else if (!OUTLINE_BLOCK.test(line) && !(lastEntry === "user" && USER_CONTINUATION.test(line))) return undefined;
+		} else if (fold) {
+			addTo(runs, "hidden", Number(fold[1]), fold[2]!, false);
+			lastEntry = "";
+		} else if (!OUTLINE_BLOCK.test(line) && !HIDDEN_ENTRY.test(line) && !(lastEntry === "user" && USER_CONTINUATION.test(line))) return undefined;
 	}
-	const listed = [...groups.values(), ...runs.values()].reduce((total, group) => total + group.entries, 0);
+	const listed = [...groups.values()].reduce((total, group) => total + group.entries, runs.get("in runs")?.entries ?? 0);
 	if (listed !== Number(wholeCount ?? stretchCount)) return undefined;
+	if ((runs.get("hidden")?.entries ?? 0) !== (inPlace ? Number(removed) : 0)) return undefined;
 	if (small && Number(small[1]) !== (runs.get("in runs")?.entries ?? 0)) return undefined;
 	const meterCell: Cell = { text: meter ? `meter ${meter}` : "meter unknown", token: "muted" };
 	const scope: Cell[] = from ? [{ text: `from ${from} to ${to}`, token: "muted" }, { text: `of ${contextCount} in context (~${contextSize} est.)`, token: "muted" }] : [];
@@ -143,23 +149,7 @@ export function outlineTable(text: string): Table | undefined {
 			...(removed ? [{ text: `${removed} removed by edits`, token: "muted" as const }] : []),
 		],
 		columns: ["type", "entries", "est.", ""],
-		rows: typeRows(groups, runs.get("in runs")),
-	};
-}
-
-function removedTable(count: number, lines: string[]): Table | undefined {
-	const groups = new Map<string, Group>();
-	for (const line of lines) {
-		const entry = REMOVED_ENTRY.exec(line);
-		if (!entry) return undefined;
-		addTo(groups, entry[1]!, 1, entry[2]!, false);
-	}
-	if (lines.length !== count) return undefined;
-	const tokens = [...groups.values()].reduce((total, group) => total + group.tokens, 0);
-	return {
-		summary: [{ text: `${plural(count, "entry", "entries")} removed by edits` }, { text: `${sizeOf(tokens)} est.` }],
-		columns: ["type", "entries", "est.", ""],
-		rows: typeRows(groups, undefined),
+		rows: typeRows(groups, runs.get("in runs"), runs.get("hidden")),
 	};
 }
 

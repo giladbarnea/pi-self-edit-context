@@ -54,7 +54,7 @@ Judge **relevance** and **signal** separately. Relevance asks how much something
    > Give the oldest chapters the same care as the newest: keep each user decision in their exact words, who decided it, and its reason or evidence, and list in order the moments that changed your understanding.
 
    Save the summary privately and close the fork. Use it for orientation. It cannot establish what was already missing from the fork’s Window.
-3. Map the search space before reading it in depth. Use `context_outline` for visible Entries and block IDs. Use `context_outline({removed: true})` for removed Entries and fold IDs. Save large outlines privately and read them in parts or distribute them. Read the full content you intend to change, not just an outline or a clipped preview.
+3. Map the search space before reading it in depth. Use `context_outline` for visible Entries and block IDs. Add `hidden: true` for folds, with their IDs and notes, where their Entries were, and `minTokens: 0` for every Entry, removed ones included. Save large outlines privately and read them in parts or distribute them. Write outlines and reads to a tmp file, not to Code Mode's `store()`: it holds 1 MiB in total, and a fork inherits it full. Read the full content you intend to change, not just an outline or a clipped preview.
 
 ### Work from the files on disk, not their copies in the window
 
