@@ -5,6 +5,7 @@
 ## Unreleased
 
 - `context_outline({hidden: true})` shows folds where their entries were, with their IDs and notes. It replaces `{removed: true}`.
+- Faster in very long sessions: a tool round no longer makes Pi read the whole session again for Self Edit, unless an edit is waiting.
 
 ## 0.1.16
 
