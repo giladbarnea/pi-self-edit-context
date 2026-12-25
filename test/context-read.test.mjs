@@ -105,7 +105,7 @@ test("the outline selects entry spans only, and the bounded reader is its own to
 	const { contextAfterEdit: tools } = runAgent("record-tool-descriptions", "anything");
 	const outline = tools.find((tool) => tool.name === "context_outline");
 	const reader = tools.find((tool) => tool.name === "context_read");
-	assert.deepEqual(Object.keys(outline.parameters.properties), ["removed", "minTokens", "from", "to"], "the outline should take no text offset");
+	assert.deepEqual(Object.keys(outline.parameters.properties), ["hidden", "minTokens", "from", "to"], "the outline should take no text offset");
 	assert.ok(!JSON.stringify(outline).includes("userTextOffset"), "no private offset hint should remain");
 	assert.deepEqual(Object.keys(reader?.parameters.properties ?? {}), ["id", "offset"], `context_read should take an ID and an offset: ${JSON.stringify(reader)}`);
 	assert.deepEqual(reader.parameters.required, ["id"]);

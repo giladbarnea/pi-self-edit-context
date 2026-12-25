@@ -135,7 +135,7 @@ test("a malformed setting refuses every outline and names the setting to fix", (
 	assert.match(textOf(result), /selfEditContext\.outlineGuardPercent in Pi's settings must be a number above 0 and at most 100, not "90%"/);
 });
 
-/** One run: a read, then an outline shown, one refused and one failed; folding the read auto-folds all three. Their notes, in order, as the list of removed entries shows them. */
+/** One run: a read, then an outline shown, one refused and one failed; folding the read auto-folds all three. Their notes, in order, as an outline with {hidden: true} shows them. */
 let autoFolded;
 function autoFoldedOutlines() {
 	if (autoFolded) return autoFolded;
@@ -145,8 +145,8 @@ function autoFoldedOutlines() {
 	assert.deepEqual(outlineResults.map((entry) => entry.message.isError), [false, true, true], "the three outlines should be shown, refused and failed");
 	refusal(outlineResults[1].message);
 	const readResult = entries.find((entry) => entry.type === "message" && entry.message.toolCallId === read.message.content[0].id);
-	const removedList = textOf(results(contextAfterEdit, "context_outline").at(-1));
-	const notes = [...removedList.matchAll(/^Fold \S+ \(.*?\): (".*")$/gm)].map(([, note]) => JSON.parse(note)).filter((note) => note !== "READ-NOTE");
+	const hiddenOutline = textOf(results(contextAfterEdit, "context_outline").at(-1));
+	const notes = [...hiddenOutline.matchAll(/^- fold \S+, .*? est\. hidden: (.*)$/gm)].map(([, note]) => note).filter((note) => note !== "READ-NOTE");
 	assert.equal(notes.length, 3, `all three outlines should be folded: ${JSON.stringify(notes)}`);
 	autoFolded = { notes, shownId: shown.id, readId: read.id, readResultId: readResult.id };
 	return autoFolded;
@@ -165,5 +165,5 @@ test("an auto-folded outline that failed says it failed", () => {
 
 test("an auto-folded outline that was shown keeps its note", () => {
 	const { notes: [note], shownId, readId, readResultId } = autoFoldedOutlines();
-	assert.match(note, new RegExp(`^\\[context_outline result folded at ${TIME}\\. It was taken at ${TIME} and showed \\d+ entries \\(~[\\d.]+k? est\\.\\)\\. When folded, 2 of the entries it lists were removed \\(~\\d+ est\\.\\): the earliest ${readId}, the latest ${readResultId}\\. \\{"restore": "${shownId}"\\} brings this outline back; context_outline \\{"removed": true\\} lists every removed entry\\.\\]$`));
+	assert.match(note, new RegExp(`^\\[context_outline result folded at ${TIME}\\. It was taken at ${TIME} and showed \\d+ entries \\(~[\\d.]+k? est\\.\\)\\. When folded, 2 of the entries it lists were removed \\(~\\d+ est\\.\\): the earliest ${readId}, the latest ${readResultId}\\. \\{"restore": "${shownId}"\\} brings this outline back; context_outline \\{"hidden": true\\} shows what edits removed\\.\\]$`));
 });

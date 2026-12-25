@@ -176,6 +176,21 @@ test("text the renderer does not recognize is shown as is under the label: the f
 	assert.deepEqual(expanded, [collapsed[0], ...lines]);
 });
 
+// The real scene with {hidden: true}, had the agent folded two entries it no longer needed and one small one.
+const HIDDEN_SCENE = scene.outline
+	.replace("(~6.8k est.). Context", "(~6.8k est.), 3 removed by edits shown in place (~5.1k est.). Context")
+	.replace("- … 3 entries ab1f33a0 → ce866afc, ~84 est.", "- fold 7db9cfb8, 2 entries 6d45ded0 → d51f3824, ~5.0k est. hidden: The deploy's diff.\n  - 6d45ded0 assistant, 11-27 16:30, ~20 est.\n  - d51f3824 result, 11-27 16:30, ~5.0k est.: diff --git\n- … 3 entries ab1f33a0 → ce866afc, ~84 est., and 1 hidden entry e1082ccf, ~60 est.");
+
+test("an outline with hidden folds adds one row for what is not in context", () => {
+	assert.notEqual(HIDDEN_SCENE, scene.outline);
+	const [rows] = rowsOf([{ toolName: "context_outline", args: { hidden: true }, result: { text: HIDDEN_SCENE } }]);
+	assert.deepEqual(rows.map((row) => row.trimEnd()), [
+		"● Context Outline · 9 entries · ~6.8k est. · meter 5.2k · 3 removed by edits",
+		...APPROVED.context_outline.slice(1).map((row) => row.trimEnd()),
+		"│ hidden     3        ~5.1k  not in context",
+	]);
+});
+
 test("semantic controls: the exact real text is tabulated; a count, range, offset or sentence that does not add up is not", () => {
 	const cases = [
 		["the real outline", "context_outline", scene.outline, {}, true],
@@ -187,6 +202,8 @@ test("semantic controls: the exact real text is tabulated; a count, range, offse
 		["an outline whose previews hold a carriage return and a line separator", "context_outline", scene.outline.replace("Find out why.", "Find\rout\u2028why."), {}, true],
 		["an outline whose header count disagrees with its lines", "context_outline", scene.outline.replace("9 entries shown", "10 entries shown")],
 		["an outline whose small-entry count disagrees with its runs", "context_outline", scene.outline.replace("4 entries, ~89", "5 entries, ~89")],
+		["an outline with hidden folds", "context_outline", HIDDEN_SCENE, {}, true],
+		["an outline whose hidden count disagrees with its folds", "context_outline", HIDDEN_SCENE.replace("3 removed by edits", "4 removed by edits")],
 		["an outline line of an unknown shape", "context_outline", scene.outline.replace("- … 1 entry 0aff789a, ~5 est.", "- 0aff789a unknown line")],
 		["quoted user text outside a user entry", "context_outline", `${scene.outline}\n  | stray quoted line`],
 		["a read whose range disagrees with its text", "context_read", scene.read.replace("0–278 of 279", "0–277 of 279")],
@@ -204,7 +221,7 @@ test("semantic controls: the exact real text is tabulated; a count, range, offse
 	assert.deepEqual(moved.summary.map((cell) => cell.text), ["9 entries", "~8.8k est.", "meter 5.2k"]);
 });
 
-// Every scripted scenario, with the prompts its tests give: outlines of every kind, stretches, removed lists, reads, pages, dry runs, applies, refusals.
+// Every scripted scenario, with the prompts its tests give: outlines of every kind, stretches, hidden folds, reads, pages, dry runs, applies, refusals.
 const SCENARIOS = [
 	["pirate-first-request"], ["outline-then-dry-run"], ["dry-run-then-apply"], ["dry-run-breakdown"], ["drop-thinking"], ["fold-call"],
 	["replace-thinking-block"], ["stable-block-ids"], ["fold-then-restore"], ["restore-unedited"], ["auto-fold-outlines"], ["auto-fold-refused-outline"], ["fold-range"],
@@ -231,7 +248,7 @@ test("every result the real tools write across the scripted scenarios is tabulat
 	const shown = rowsOf(results);
 	const expanded = rowsOf(results.map((result) => ({ ...result, expanded: true })));
 	const tables = parse(results.map(({ toolName, result, args }) => [toolName, result.text, args]));
-	const seen = { context_outline: 0, context_read: 0, edit_context: 0, errors: 0, removedLists: 0, stretches: 0, applies: 0, pages: 0, autoFolds: 0 };
+	const seen = { context_outline: 0, context_read: 0, edit_context: 0, errors: 0, hidden: 0, stretches: 0, applies: 0, pages: 0, autoFolds: 0 };
 	results.forEach(({ script, toolName, args, result }, index) => {
 		if (result.isError) {
 			seen.errors += 1;
@@ -245,7 +262,7 @@ test("every result the real tools write across the scripted scenarios is tabulat
 		seen[toolName] += 1;
 		assert.notEqual(tables[index], null, `${script}: ${toolName} ${JSON.stringify(args)} should be tabulated:\n${result.text}`);
 		assert.ok(!shown[index][0].includes("not recognized"), `${script}: ${shown[index][0]}`);
-		seen.removedLists += args.removed ? 1 : 0;
+		seen.hidden += args.hidden ? 1 : 0;
 		seen.stretches += args.from ? 1 : 0;
 		seen.applies += args.apply ? 1 : 0;
 		seen.pages += /\nNext offset: /.test(result.text) ? 1 : 0;

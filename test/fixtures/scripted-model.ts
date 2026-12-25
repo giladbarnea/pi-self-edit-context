@@ -56,9 +56,9 @@ function seededRandom(seed: number): () => number {
 
 type Observation = { order: string[]; roles: Map<string, string>; edited: string[]; blocks: { id: string; kind: string }[]; removed: string[] };
 
-/** Parse the last outline ({minTokens: 0}) and removed-entries list the monkey asked for. */
+/** Parse the last two outlines the monkey asked for, both with {minTokens: 0}: one plain, one with {hidden: true}. */
 function observe(messages: any[]): Observation {
-	const [outlineText, removedText] = messages.filter((message) => message.role === "toolResult").slice(-2).map((message) => message.content[0].text as string);
+	const [outlineText, hiddenText] = messages.filter((message) => message.role === "toolResult").slice(-2).map((message) => message.content[0].text as string);
 	const observation: Observation = { order: [], roles: new Map(), edited: [], blocks: [], removed: [] };
 	for (const line of outlineText.split("\n")) {
 		const block = line.match(/^\s*- ([0-9a-f]{8}\.[a-z]\d+) (\w+)/);
@@ -72,8 +72,8 @@ function observe(messages: any[]): Observation {
 		observation.roles.set(entry[1], entry[2]);
 		if (/, edited(:|$)/.test(line)) observation.edited.push(entry[1]);
 	}
-	for (const line of removedText.split("\n")) {
-		const entry = line.match(/^- ([0-9a-f]{8}) /);
+	for (const line of hiddenText.split("\n")) {
+		const entry = line.match(/^  - ([0-9a-f]{8}) /);
 		if (entry) observation.removed.push(entry[1]);
 	}
 	return observation;
@@ -112,7 +112,7 @@ function createMonkey(seed: number, acts: number): ScriptStep {
 		if (random() < 0.4) content.push(readNull());
 		return fauxAssistantMessage(content);
 	};
-	const observeCalls = () => fauxAssistantMessage([fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { removed: true })]);
+	const observeCalls = () => fauxAssistantMessage([fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { hidden: true, minTokens: 0 })]);
 
 	const randomOperation = (seen: Observation): object => {
 		const calls = seen.blocks.filter((block) => block.kind === "call").map((block) => block.id);
@@ -290,7 +290,7 @@ const scripts: Record<string, ScriptStep[]> = {
 			const [first] = assistantEntryIds(lastToolResultText(messages));
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${first}.c0`, note: "FOLD-A" }] }));
 		},
-		() => fauxAssistantMessage(fauxToolCall("context_outline", { removed: true })),
+		() => fauxAssistantMessage(fauxToolCall("context_outline", { hidden: true })),
 		(messages) => {
 			recordContext(messages);
 			// The fold removed the outline it read, so take the entry ID from its own earlier fold call.
@@ -541,7 +541,7 @@ const scripts: Record<string, ScriptStep[]> = {
 	// the other result between the outline's entry and the system entry, folding both does not.
 	"automatic-folds-of-one-entry-before-system-entry": [
 		() => fauxAssistantMessage(readNull()),
-		() => fauxAssistantMessage([fauxText("interim"), fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { removed: true })]),
+		() => fauxAssistantMessage([fauxText("interim"), fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { hidden: true })]),
 		(messages) => {
 			const outlineText = messages.filter((message) => message.role === "toolResult").at(-2).content[0].text as string;
 			const [read] = assistantEntryIds(outlineText);
@@ -591,7 +591,7 @@ const scripts: Record<string, ScriptStep[]> = {
 	],
 	"restore-and-auto-fold-same-entry": [
 		() => fauxAssistantMessage(readNull()),
-		() => fauxAssistantMessage([fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { removed: true })]),
+		() => fauxAssistantMessage([fauxToolCall("context_outline", { minTokens: 0 }), fauxToolCall("context_outline", { hidden: true })]),
 		(messages) => {
 			const ids = assistantEntryIds(messages.filter((message) => message.role === "toolResult").at(-2).content[0].text);
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${ids[1]}.c1`, note: "FOLD-OUTLINE-C1" }] }));
@@ -628,9 +628,9 @@ const scripts: Record<string, ScriptStep[]> = {
 			const [readA] = assistantEntryIds(lastToolResultText(messages));
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${readA}.c0`, note: "FOLD-A" }] }));
 		},
-		() => fauxAssistantMessage(fauxToolCall("context_outline", { removed: true })),
+		() => fauxAssistantMessage(fauxToolCall("context_outline", { hidden: true, minTokens: 0 })),
 		(messages) => {
-			const resultId = lastToolResultText(messages).match(/^- ([0-9a-f]{8}) toolResult/m)![1];
+			const resultId = lastToolResultText(messages).match(/^  - ([0-9a-f]{8}) result/m)![1];
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ restore: resultId }] }));
 		},
 		record,
@@ -681,7 +681,7 @@ const scripts: Record<string, ScriptStep[]> = {
 		record,
 	],
 	// A read, then three outlines: one shown, one the guard refuses (at 950k) and one that fails; folding the read auto-folds all three.
-	// Their notes are then listed with the removed entries, the one place an agent sees them.
+	// Their notes are then shown on their folds, the one place an agent sees them.
 	"auto-fold-refused-outline": [
 		() => fauxAssistantMessage(readNull()),
 		outline,
@@ -692,7 +692,12 @@ const scripts: Record<string, ScriptStep[]> = {
 			const [read] = assistantEntryIds(shown.content[0].text);
 			return fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ fold: `${read}.c0`, note: "READ-NOTE" }] }));
 		},
-		() => fauxAssistantMessage(fauxToolCall("context_outline", { removed: true })),
+		() => fauxAssistantMessage(fauxToolCall("context_outline", { hidden: true, minTokens: 0 })),
+		record,
+	],
+	// One outline for each set of arguments in $SCRIPTED_MODEL_OUTLINES, all in one message.
+	"outlines": [
+		() => fauxAssistantMessage(JSON.parse(process.env.SCRIPTED_MODEL_OUTLINES!).map((args: Record<string, unknown>) => fauxToolCall("context_outline", args))),
 		record,
 	],
 	// Results that carry no outline: a read and a script that never asks for one.

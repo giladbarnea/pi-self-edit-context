@@ -155,21 +155,23 @@ test("restore brings a folded call back with its result, exactly as stored, and 
 	const { contexts, contextAfterEdit, entries } = runAgent("fold-then-restore", "ORIGINAL-REQUEST: anything");
 	const entry = messageEntries(entries, "assistant")[0];
 	const result = messageEntries(entries, "toolResult")[0];
-	const removedList = textOf(contexts[0].findLast((message) => message.role === "toolResult"));
-	assert.match(removedList, new RegExp(`^- ${result.id} toolResult, `, "m"), `the removed list should name the folded result:\n${removedList}`);
+	const hiddenOutline = textOf(contexts[0].findLast((message) => message.role === "toolResult"));
+	assert.match(hiddenOutline, new RegExp(`, and 1 hidden entry ${result.id}, ~\\d+ est\\.$`, "m"), `the outline with hidden should name the folded result:\n${hiddenOutline}`);
 	const seen = contextAfterEdit.find((message) => message.role === "assistant");
 	assert.deepEqual(seen.content, entry.message.content, "the restored call is not byte-identical to the stored original");
 	const seenResult = contextAfterEdit.find((message) => message.role === "toolResult" && message.toolCallId === result.message.toolCallId);
 	assert.deepEqual(seenResult?.content, result.message.content, "the folded result did not come back as stored");
 	const outline = contextAfterEdit.filter((message) => message.role === "toolResult").map(textOf).filter((text) => /^\d+ entries shown/.test(text)).at(-1);
 	const lines = outline.split("\n");
-	// The removed-entries listing is itself an outline, so the restore batch folds it; the restored pair must read as unedited.
+	// The outline with hidden is an outline too, so the restore batch folds it, and its note says it also showed what was removed.
+	const [hiddenCall] = messageEntries(entries, "assistant").filter((candidate) => candidate.message.content.some((block) => block.arguments?.hidden));
+	const outlineNote = entries.find((candidate) => candidate.customType === "self-edit-context.range" && candidate.data.from === hiddenCall.id).data.note;
+	assert.match(outlineNote, /and showed \d+ entries \(~[\d.]+k? est\.\) and 1 removed by edits\. When folded/, `outline note: ${outlineNote}`);
+	// The restored pair must read as unedited.
 	for (const id of [entry.id, result.id]) {
 		const line = lines.find((candidate) => candidate.trim().startsWith(`- ${id} `));
 		assert.ok(line && !line.includes(", edited"), `${id} should be back and unedited after restore:\n${outline}`);
 	}
-	const restoreReport = textOf(contexts.at(-1).findLast((message) => message.role === "toolResult" && textOf(message).startsWith("Applied")));
-	assert.match(restoreReport, /Adds ~\d+ est\. tokens/, `a restore grows the context and should say so: ${restoreReport}`);
 });
 
 test("restoring an entry that was never edited is refused instead of breaking the cache for nothing", () => {
@@ -490,6 +492,7 @@ test("a restore that breaks the cache far back applies directly, and its report 
 	const readA = messageEntries(entries, "assistant")[0];
 	const report = contextAfterEdit.findLast((message) => message.role === "toolResult");
 	assert.equal(report.isError, false, `the restore should apply: ${textOf(report)}`);
+	assert.match(textOf(report), /Adds ~\d+ est\. tokens/, `a restore grows the context and should say so: ${textOf(report)}`);
 	assert.match(textOf(report), /~2\d(\.\d)?k est\. tokens from there on are reprocessed without the prompt cache once/, `report should give the cost: ${textOf(report)}`);
 	assert.deepEqual(contextAfterEdit.find((message) => message.role === "assistant").content, readA.message.content, "the read should be restored");
 });

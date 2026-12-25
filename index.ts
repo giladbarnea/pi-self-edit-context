@@ -12,9 +12,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { editTable, outlineTable, readTable, statsRenderers } from "./render.ts";
 import {
-	asBlocks, blockIdsOf, compileOperations, isEditable, operationLabel, originalContent, pairResults, rangesOf,
-	replayedOf, systemOrderProblems, validateProjection, visibleEntries,
-	type Block, type ContextEdit, type Draft, type Operation, type ProjectedEntry,
+	asBlocks, blockIdsOf, compileOperations, isEditable, operationLabel, originalContent, pairResults,
+	positionalBlockIds, rangesOf, replayedOf, systemOrderProblems, validateProjection, visibleEntries,
+	type Block, type ContextEdit, type Draft, type Operation, type ProjectedEntry, type Range,
 } from "./compile.ts";
 import { holdSessionFile } from "./session-file.ts";
 
@@ -292,7 +292,8 @@ function outlineRefusal(usage: { tokens: number; contextWindow: number }, result
 
 const ESTIMATE_NOTE = "Sizes below are estimates at ~4 characters per token; use them to compare entries, not as real counts.";
 
-type OutlineUnit = { entry: ProjectedEntry; lines: string[]; entries: number; tokens: number; thinkingTokens: number; anchor: boolean };
+/** What the outline shows or collapses as one: an entry with its nested results, or, when hidden, what a fold removed. */
+type OutlineUnit = { ids: string[]; lines: string[]; entries: number; tokens: number; thinkingTokens: number; anchor: boolean; hidden?: true };
 /** A stretch of the outline to show alone, from one entry ID to another, inclusive. */
 type Stretch = { from: string; to: string };
 
@@ -304,9 +305,9 @@ function outlineUnit(entry: ProjectedEntry, resultByCall: Map<Block, ProjectedEn
 		const head = entryHead(entry, label, model);
 		const text = textOf(message.content);
 		const rendered = message.role === "user" ? userOutlineText(text, entry.sourceEntry.id) : previewOf(text);
-		return { entry, lines: [`- ${head}${rendered ? `: ${rendered}` : ""}`], entries: 1, tokens: entryTokens(entry, model), thinkingTokens: 0, anchor: message.role === "user" };
+		return { ids: [entry.sourceEntry.id], lines: [`- ${head}${rendered ? `: ${rendered}` : ""}`], entries: 1, tokens: entryTokens(entry, model), thinkingTokens: 0, anchor: message.role === "user" };
 	}
-	const unit: OutlineUnit = { entry, lines: [`- ${entryHead(entry, "assistant", model)}`], entries: 1, tokens: entryTokens(entry, model), thinkingTokens: 0, anchor: false };
+	const unit: OutlineUnit = { ids: [entry.sourceEntry.id], lines: [`- ${entryHead(entry, "assistant", model)}`], entries: 1, tokens: entryTokens(entry, model), thinkingTokens: 0, anchor: false };
 	const ids = blockIdsOf(entry);
 	message.content.forEach((block: Block, index: number) => {
 		const kind = block.type === "toolCall" ? "call" : ids[index].includes(".n") ? "note" : block.type;
@@ -326,26 +327,78 @@ function outlineUnit(entry: ProjectedEntry, resultByCall: Map<Block, ProjectedEn
 	return unit;
 }
 
+/** @example entryCount(1) === "1 entry"; entryCount(2, "hidden ") === "2 hidden entries" */
+function entryCount(count: number, kind = ""): string {
+	return `${count} ${kind}entr${count === 1 ? "y" : "ies"}`;
+}
+
+/** @example boundsOf(["a1"]) === "a1"; boundsOf(["a1", "b2", "c3"]) === "a1 → c3" */
+function boundsOf(ids: string[]): string {
+	return ids.length === 1 ? ids[0] : `${ids[0]} → ${ids.at(-1)}`;
+}
+
+/** An entry an edit removed, with its original size and first line. */
+function removedLine({ sourceEntry }: ProjectedEntry, model: CurrentModel): string {
+	const role = sourceEntry.type === "message" ? sourceEntry.message.role : "custom";
+	const head = `${sourceEntry.id} ${role === "toolResult" ? "result" : role}, ${sourceEntry.timestamp.slice(5, 16).replace("T", " ")}, ~${formatTokens(storedTokens(sourceEntry, model))} est.`;
+	return `  - ${labelled(head, textOf(originalContent(sourceEntry)))}`;
+}
+
+/** Estimated tokens of one block of an entry as stored. */
+function storedBlockTokens(entry: SessionEntry, blockId: string): number {
+	const blocks = asBlocks(originalContent(entry));
+	return blockTokens(blocks[positionalBlockIds(entry.id, blocks).indexOf(blockId)]);
+}
+
+/**
+ * What edits removed, one unit per fold, with the entries still removed. An entry belongs to its latest fold;
+ * one whose fold is not on record, such as a fold a compaction cut, is a unit of its own.
+ */
+function hiddenUnits(projection: SessionProjection, model: CurrentModel, withEntries: boolean): OutlineUnit[] {
+	const ranges = rangesOf(projection);
+	const foldOf = new Map([...ranges].flatMap(([id, { members }]) => members.map((member) => [member, id] as const)));
+	const inContext = new Map(visibleEntries(projection).map(({ sourceEntry }) => [sourceEntry.id, sourceEntry]));
+	const folds = Map.groupBy(removedEntries(projection), ({ sourceEntry }) => foldOf.get(sourceEntry.id) ?? sourceEntry.id);
+	return [...folds].map(([id, removed]): OutlineUnit => {
+		const range = ranges.get(id);
+		const ids = removed.map(({ sourceEntry }) => sourceEntry.id);
+		// A folded call whose entry stayed for its other blocks is hidden with its result.
+		const callEntry = range?.block ? inContext.get(range.from) : undefined;
+		const callTokens = callEntry ? storedBlockTokens(callEntry, range!.block!) : 0;
+		const tokens = removed.reduce((total, { sourceEntry }) => total + storedTokens(sourceEntry, model), callTokens);
+		const head = `- ${range ? `fold ${id}` : "no fold"}, ${entryCount(ids.length)} ${boundsOf(ids)}, ~${formatTokens(tokens)} est. hidden`;
+		const wholeNote = (range?.note ?? "").replace(/\s*\n\s*/g, " ");
+		const note = withEntries ? wholeNote : previewOf(wholeNote);
+		const entries = withEntries ? removed.map((entry) => removedLine(entry, model)) : [];
+		return { ids, lines: [note ? `${head}: ${note}` : head, ...entries], entries: ids.length, tokens, thinkingTokens: 0, anchor: false, hidden: true };
+	});
+}
+
 function totalsOf(units: OutlineUnit[]): { entries: number; tokens: number; thinking: number } {
 	return units.reduce((total, unit) => ({ entries: total.entries + unit.entries, tokens: total.tokens + unit.tokens, thinking: total.thinking + unit.thinkingTokens }), { entries: 0, tokens: 0, thinking: 0 });
 }
 
-/** @example collapsedLine([unit("a1", 2, 300, 0), unit("b2", 1, 200, 50)]) === "- … 3 entries a1 → b2, ~500 est., ~50 est. in thinking" */
+/**
+ * @example collapsedLine([unit("a1", 2, 300, 0), unit("b2", 1, 200, 50)]) === "- … 3 entries a1 → b2, ~500 est., ~50 est. in thinking"
+ * @example collapsedLine([unit("a1", 1, 8, 0), hiddenUnit(["b2", "c3"], 162)]) === "- … 1 entry a1, ~8 est., and 2 hidden entries b2 → c3, ~162 est."
+ */
 function collapsedLine(units: OutlineUnit[]): string {
-	const { entries, tokens, thinking } = totalsOf(units);
-	const bounds = units.length === 1 ? units[0].entry.sourceEntry.id : `${units[0].entry.sourceEntry.id} → ${units.at(-1)!.entry.sourceEntry.id}`;
-	return `- … ${entries} entr${entries === 1 ? "y" : "ies"} ${bounds}, ~${formatTokens(tokens)} est.${thinking > 0 ? `, ~${formatTokens(thinking)} est. in thinking` : ""}`;
+	const parts = [units.filter((unit) => !unit.hidden), units.filter((unit) => unit.hidden)].filter((part) => part.length > 0);
+	return `- … ${parts.map((part) => {
+		const { entries, tokens, thinking } = totalsOf(part);
+		return `${entryCount(entries, part[0].hidden && "hidden ")} ${boundsOf(part.flatMap(({ ids }) => ids))}, ~${formatTokens(tokens)} est.${thinking > 0 ? `, ~${formatTokens(thinking)} est. in thinking` : ""}`;
+	}).join(", and ")}`;
 }
 
-/** The units from the one whose entry is `from` to the one whose entry is `to`. Throws when a bound is not an entry line of the outline. */
+/** The units from the one that starts with `from` to the one that ends with `to`. Throws when a bound is not an entry line of the outline. */
 function stretchOf(units: OutlineUnit[], { from, to }: Stretch): OutlineUnit[] {
-	const indexOf = (id: string): number => {
-		const index = units.findIndex((unit) => unit.entry.sourceEntry.id === id);
+	const indexOf = (id: string, position: 0 | -1): number => {
+		const index = units.findIndex(({ ids }) => ids.at(position) === id);
 		if (index < 0) throw new Error(`${id} is not an entry line of your current outline; use an entry ID, such as a collapsed run's bounds, not a block ID or a result nested under its call`);
 		return index;
 	};
-	const start = indexOf(from);
-	const end = indexOf(to);
+	const start = indexOf(from, 0);
+	const end = indexOf(to, -1);
 	if (end < start) throw new Error(`The stretch ${from} → ${to} ends before it starts`);
 	return units.slice(start, end + 1);
 }
@@ -353,12 +406,18 @@ function stretchOf(units: OutlineUnit[], { from, to }: Stretch): OutlineUnit[] {
 /**
  * List user messages and entries of at least minTokens; collapse each run of other entries into one line.
  * With a stretch, only its entries are listed; the header still gives the whole context.
+ * With hidden, what edits removed is outlined too, by the same threshold, where it was.
  */
-function outlineOf(projection: SessionProjection, usage: ContextUsage, minTokens: number, model: CurrentModel, stretch: Stretch | undefined): string {
+function outlineOf(projection: SessionProjection, usage: ContextUsage, minTokens: number, model: CurrentModel, stretch: Stretch | undefined, hidden: boolean): string {
 	const visible = visibleEntries(projection);
 	const resultByCall = pairResults(visible);
 	const nestedResults = new Set(resultByCall.values());
-	const units = visible.filter((entry) => !nestedResults.has(entry)).map((entry) => outlineUnit(entry, resultByCall, model));
+	const position = new Map(projection.entries.map(({ sourceEntry }, index) => [sourceEntry.id, index]));
+	const units = visible
+		.filter((entry) => !nestedResults.has(entry))
+		.map((entry) => outlineUnit(entry, resultByCall, model))
+		.concat(hidden ? hiddenUnits(projection, model, minTokens <= 0) : [])
+		.sort((left, right) => position.get(left.ids[0])! - position.get(right.ids[0])!);
 	const shown = stretch ? stretchOf(units, stretch) : units;
 	const total = totalTokens(projection, model);
 	const body: string[] = [];
@@ -366,7 +425,7 @@ function outlineOf(projection: SessionProjection, usage: ContextUsage, minTokens
 	let run: OutlineUnit[] = [];
 	const flush = (): void => {
 		if (run.length > 0) body.push(collapsedLine(run));
-		collapsed.push(...run);
+		collapsed.push(...run.filter((unit) => !unit.hidden));
 		run = [];
 	};
 	for (const unit of shown) {
@@ -377,9 +436,12 @@ function outlineOf(projection: SessionProjection, usage: ContextUsage, minTokens
 	}
 	flush();
 	const removed = removedEntries(projection).length;
-	const removedNote = removed > 0 ? `, ${removed} removed by edits (list them with {"removed": true})` : "";
+	const shownHidden = totalsOf(shown.filter((unit) => unit.hidden));
+	const shownVisible = totalsOf(shown.filter((unit) => !unit.hidden));
+	const pointer = removed > 0 ? `, ${removed} removed by edits (show them with {"hidden": true})` : "";
+	const removedNote = hidden ? `, ${shownHidden.entries} removed by edits shown in place (~${formatTokens(shownHidden.tokens)} est.)` : pointer;
 	const scope = stretch
-		? `${totalsOf(shown).entries} entries shown (~${formatTokens(totalsOf(shown).tokens)} est.), from ${stretch.from} to ${stretch.to}, of ${visible.length} in context (~${formatTokens(total)} est.)`
+		? `${shownVisible.entries} entries shown (~${formatTokens(shownVisible.tokens)} est.), from ${stretch.from} to ${stretch.to}, of ${visible.length} in context (~${formatTokens(total)} est.)`
 		: `${visible.length} entries shown (~${formatTokens(total)} est.)`;
 	const collapseNote = minTokens > 0
 		? ` Entries under ${formatTokens(minTokens)} est. are collapsed into runs with their bounds; {"minTokens": 0} shows every entry; add {"from": id, "to": id} to show only the entries from one ID to another, such as a run's bounds.`
@@ -396,23 +458,6 @@ function smallEntriesLine(collapsed: OutlineUnit[], minTokens: number, total: nu
 	const { entries, tokens } = totalsOf(collapsed);
 	const share = total > 0 ? Math.round((tokens / total) * 100) : 0;
 	return `Small entries (under ${formatTokens(minTokens)} each): ${entries} entr${entries === 1 ? "y" : "ies"}, ~${formatTokens(tokens)}, ${share}% of the context.`;
-}
-
-/** The entries edits removed from context, with their original size and first line, for restore. */
-function removedOutlineOf(projection: SessionProjection, model: CurrentModel): string {
-	const removed = removedEntries(projection);
-	if (removed.length === 0) return "No entries are removed by edits.";
-	const lines = removed.map(({ sourceEntry }) => {
-		const role = sourceEntry.type === "message" ? sourceEntry.message.role : "custom";
-		const head = `${sourceEntry.id} ${role}, ${sourceEntry.timestamp.slice(5, 16).replace("T", " ")}, ~${formatTokens(storedTokens(sourceEntry, model))} est.`;
-		return `- ${labelled(head, textOf(originalContent(sourceEntry)))}`;
-	});
-	const removedIds = new Set(removed.map(entry => entry.sourceEntry.id));
-	for (const [id, range] of rangesOf(projection)) {
-		if (!range.members.some(member => removedIds.has(member))) continue;
-		lines.push(`Fold ${id} (${range.from} → ${range.to}): ${JSON.stringify(range.note ?? "")}`);
-	}
-	return [`${removed.length} entr${removed.length === 1 ? "y" : "ies"} removed by edits; {"restore": id} brings one back:`, ...lines].join("\n");
 }
 
 /** The projection Pi would build after appending the drafts, through Pi's own validation, as its turn boundary does. */
@@ -472,13 +517,13 @@ function foldedReadNote(read: FoldableCall): string {
 
 /**
  * @example outlineSummary("12 entries shown (~3.1k est.), 2 removed by edits") === "showed 12 entries (~3.1k est.)"
- * @example outlineSummary("4 entries shown (~90 est.), from a1 to b2, of 12 in context (~3.1k est.)") === "showed 4 entries (~90 est.), from a1 to b2"
+ * @example outlineSummary("0 entries shown (~0 est.), from a1 to b2, of 12 in context (~3.1k est.), 6 removed by edits shown in place (~2k est.)") === "showed 0 entries (~0 est.) and 6 removed by edits, from a1 to b2"
  */
 function outlineSummary(text: string): string {
-	const shown = text.match(/^(\d+) entries shown \((~[^)]+)\)(, from \S+ to \S+(?=, of ))?/);
-	if (shown) return `showed ${shown[1]} entries (${shown[2]})${shown[3] ?? ""}`;
-	const removed = text.match(/^(\d+) entr(?:y|ies) removed by edits/);
-	return removed ? `listed ${removed[1]} entries removed by edits` : "listed no removed entries";
+	const shown = text.match(/^(\d+) entries shown \((~[^)]+)\)(, from \S+ to \S+(?=, of ))?(?:.*?, (\d+ removed by edits) shown in place)?/);
+	// Until 0.1.15, {removed: true} gave a list instead; a session can still hold one until late January 2027.
+	if (!shown) return "listed the entries removed by edits";
+	return `showed ${shown[1]} entries (${shown[2]})${shown[4] ? ` and ${shown[4]}` : ""}${shown[3] ?? ""}`;
 }
 
 /** IDs of the entries a stretch outline covers: those from `from` to `to`, and the results of the calls among them. */
@@ -492,7 +537,7 @@ function stretchEntryIds(base: SessionProjection, { from, to }: Stretch): Set<st
 
 /**
  * Entries an outline listed that are removed once the batch applies: those whose latest removal came after the outline was taken.
- * Entries already removed when it was taken are not in it; other outlines' results have notes of their own. A stretch outline lists only its stretch.
+ * Entries already removed when it was taken don't count; other outlines' results have notes of their own. A stretch outline lists only its stretch.
  */
 function removedSinceOutline(base: SessionProjection, batch: Draft[], outline: FoldableCall): SessionEntry[] {
 	const outlineIndex = base.entries.indexOf(outline.result);
@@ -524,7 +569,7 @@ function foldedOutlineNote(base: SessionProjection, batch: Draft[], outline: Fol
 	const size = formatTokens(removed.reduce((total, entry) => total + storedTokens(entry, model), 0));
 	const which = removed.length === 1 ? removed[0].id : `the earliest ${removed[0]?.id}, the latest ${removed.at(-1)?.id}`;
 	const removedPart = removed.length === 0 ? "none of the entries it lists were removed" : `${removed.length} of the entries it lists were removed (~${size} est.): ${which}`;
-	return `[${OUTLINE_TOOL} result folded at ${folded}. It was taken at ${taken} and ${summary}. When folded, ${removedPart}. {"restore": "${outline.entry.sourceEntry.id}"} brings this outline back; context_outline {"removed": true} lists every removed entry.]`;
+	return `[${OUTLINE_TOOL} result folded at ${folded}. It was taken at ${taken} and ${summary}. When folded, ${removedPart}. {"restore": "${outline.entry.sourceEntry.id}"} brings this outline back; context_outline {"hidden": true} shows what edits removed.]`;
 }
 
 /**
@@ -618,14 +663,14 @@ const contextOutlineTool = defineTool({
 	description: [
 		"Outline your current context window. The header gives the real context size from Pi's usage meter; each listed entry gives its ID, role, time and estimated size. Non-user text is a first-line preview.",
 		"An assistant entry's thinking, text and tool calls are nested under it with block IDs such as df511fce.t0 (thinking), .x0 (text), .c0 (call) and .n0 (a note an edit inserted), and each tool result is nested under its call.",
-		"Block IDs stay the same across edits. Entries changed by an edit are marked edited; {removed: true} lists the entries edits removed, for restore.",
+		"Block IDs stay the same across edits. Entries changed by an edit are marked edited; {hidden: true} also shows what edits removed, in its place, as folds with their IDs and notes, for restore.",
 		`User messages are always listed and keep their line breaks. Up to ${USER_TEXT_LIMIT} UTF-16 code units their text is shown in full; longer messages show sampled excerpts, and each gap names the ${READ_TOOL} call that reads from its start.`,
 		`By default, other entries of ${formatTokens(DEFAULT_MIN_TOKENS)}+ est. tokens are listed individually; each run of smaller entries is one line with its bounds, size and thinking. Set minTokens to change the threshold, 0 to list every entry.`,
-		"With from and to, only the entries from one entry ID to another are listed, such as one run's bounds with minTokens 0, while the header still gives the whole context.",
+		"With from and to, only the entries from one entry ID to another are listed, such as one run's or fold's bounds with minTokens 0, while the header still gives the whole context.",
 		"Take one outline, plan the full set of edits from it, and apply them in a single edit_context call; edit_context folds earlier outlines and reads after its earliest change.",
 	].join(" "),
 	parameters: Type.Object({
-		removed: Type.Optional(Type.Boolean({ description: "List the entries removed by edits instead of the outline" })),
+		hidden: Type.Optional(Type.Boolean({ description: "Also show what edits removed, in its place" })),
 		minTokens: Type.Optional(Type.Number({ description: `List non-user entries of at least this many estimated tokens individually; default ${DEFAULT_MIN_TOKENS}, 0 for all` })),
 		from: Type.Optional(Type.String({ description: "First entry ID of a stretch to outline alone, such as a collapsed run's first bound; used with to" })),
 		to: Type.Optional(Type.String({ description: "Last entry ID of the stretch, inclusive; used with from" })),
@@ -634,7 +679,7 @@ const contextOutlineTool = defineTool({
 		if ((parameters.from === undefined) !== (parameters.to === undefined)) throw new Error("from and to go together: give both, such as a collapsed run's bounds");
 		const stretch = parameters.from === undefined ? undefined : { from: parameters.from, to: parameters.to! };
 		const projection = ctx.sessionManager.buildSessionProjection();
-		const text = parameters.removed ? removedOutlineOf(projection, ctx.model) : outlineOf(projection, ctx.getContextUsage(), parameters.minTokens ?? DEFAULT_MIN_TOKENS, ctx.model, stretch);
+		const text = outlineOf(projection, ctx.getContextUsage(), parameters.minTokens ?? DEFAULT_MIN_TOKENS, ctx.model, stretch, parameters.hidden ?? false);
 		return { content: [{ type: "text" as const, text }] };
 	},
 });
@@ -674,7 +719,7 @@ const editContextTool = defineTool({
 		"- {fold: callBlockId, note}: remove a call and its result together. Fold notes are metadata, not replacement messages.",
 		"- {foldRange: {from, to, note, summary?}}: remove every visible editable entry between the endpoints inclusive. Only a multi-entry range can leave a runtime summary. Do not split a call/result pair.",
 		"- {dropThinking: {before, except}}: remove thinking before the named entry, except the named entries or blocks.",
-		"- {restore: entryId}: restore only that original entry and tool partners. {restoreRange: foldId}: restore all original members by fold ID from context_outline({removed:true}).",
+		"- {restore: entryId}: restore only that original entry and tool partners. {restoreRange: foldId}: restore all original members by fold ID from context_outline({hidden:true}).",
 		"",
 		"dryRun previews the effects without changing context and returns a plan ID. It reports estimated tokens freed, cache rewrite cost, individual operation effects and pairing checks. {apply: planId} commits that exact plan. A refused edit changes nothing and explains why.",
 		"",
