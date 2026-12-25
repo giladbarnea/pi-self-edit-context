@@ -15,7 +15,9 @@ export function holdSessionFile(pi: ExtensionAPI): void {
 		if (previous !== undefined) closeSync(previous);
 	};
 	pi.on("session_start", (_event, { sessionManager }) => hold(sessionManager.getSessionFile()));
-	// A new session gets its file during its first turn, and a file can be replaced while Pi runs.
-	pi.on("turn_end", (_event, { sessionManager }) => hold(sessionManager.getSessionFile()));
+	// A new session gets its file during its first turn, and a file can be replaced while Pi runs. Both events follow a turn's end;
+	// for turn_end itself, Pi would rebuild the whole context in every round.
+	pi.on("turn_start", (_event, { sessionManager }) => hold(sessionManager.getSessionFile()));
+	pi.on("agent_end", (_event, { sessionManager }) => hold(sessionManager.getSessionFile()));
 	pi.on("session_shutdown", () => hold(undefined));
 }

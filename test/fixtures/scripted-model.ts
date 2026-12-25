@@ -695,6 +695,13 @@ const scripts: Record<string, ScriptStep[]> = {
 		() => fauxAssistantMessage(fauxToolCall("context_outline", { hidden: true, minTokens: 0 })),
 		record,
 	],
+	"read-rounds": [...Array.from({ length: 4 }, () => () => fauxAssistantMessage(readNull())), record],
+	"edit-then-read-rounds": [
+		outline,
+		(messages) => fauxAssistantMessage(fauxToolCall("edit_context", { operations: [{ id: outlineId(lastToolResultText(messages), "user", ""), replacement: "SHORTER" }] })),
+		...Array.from({ length: 4 }, () => () => fauxAssistantMessage(readNull())),
+		record,
+	],
 	// One outline for each set of arguments in $SCRIPTED_MODEL_OUTLINES, all in one message.
 	"outlines": [
 		() => fauxAssistantMessage(JSON.parse(process.env.SCRIPTED_MODEL_OUTLINES!).map((args: Record<string, unknown>) => fauxToolCall("context_outline", args))),

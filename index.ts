@@ -792,7 +792,27 @@ export default function selfEditContext(pi: ExtensionAPI): void {
 	holdSessionFile(pi);
 	const outline = { ...contextOutlineTool, ...statsRenderers(contextOutlineTool.label, outlineTable) };
 	const read = { ...contextReadTool, ...statsRenderers(contextReadTool.label, readTable) };
-	const edit = { ...editContextTool, ...statsRenderers(editContextTool.label, editTable) };
+	// Pi rebuilds the whole context for each turn_end handler, so listen only while an edit waits for its turn to end.
+	let stopListening: (() => void) | undefined;
+	const commitAtTurnEnd = (): void => {
+		stopListening ??= pi.on("turn_end", (event, ctx) => {
+			stopListening!();
+			stopListening = undefined;
+			const sessionId = ctx.sessionManager.getSessionId();
+			const drafts = pendingDraftsBySession.get(sessionId)!;
+			pendingDraftsBySession.delete(sessionId);
+			return { entries: [...event.entries, ...drafts] };
+		});
+	};
+	const edit = {
+		...editContextTool,
+		...statsRenderers(editContextTool.label, editTable),
+		async execute(...call: Parameters<typeof editContextTool.execute>) {
+			const result = await editContextTool.execute(...call);
+			if (pendingDraftsBySession.has(call[4].sessionManager.getSessionId())) commitAtTurnEnd();
+			return result;
+		},
+	};
 	pi.registerTool(outline);
 	pi.registerTool(read);
 	pi.registerTool(edit);
@@ -821,12 +841,5 @@ export default function selfEditContext(pi: ExtensionAPI): void {
 		const compaction = SettingsManager.inMemory(pi.getSettings()).getCompactionSettings(ctx.model);
 		const refusal = outlineRefusal({ tokens: usage.tokens, contextWindow: usage.contextWindow }, resultTokens, setting, compaction);
 		if (refusal) return { content: [{ type: "text" as const, text: refusal }], isError: true };
-	});
-	pi.on("turn_end", (event, ctx) => {
-		const sessionId = ctx.sessionManager.getSessionId();
-		const drafts = pendingDraftsBySession.get(sessionId);
-		if (!drafts) return;
-		pendingDraftsBySession.delete(sessionId);
-		return { entries: [...event.entries, ...drafts] };
 	});
 }
