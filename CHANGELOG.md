@@ -2,6 +2,10 @@
 
 <!-- Pi shows new entries after an update: what's new for the user (improvements, fixes, breaking changes), in one to three short lines. Add yours at the top, under "## Unreleased"; the release writes the version number. -->
 
+## Unreleased
+
+- Repeat fits choose again from the whole window and carry much less from one fit to the next.
+
 ## 0.1.17
 
 - `context_outline({hidden: true})` shows folds where their entries were, with their IDs and notes. It replaces `{removed: true}`.
