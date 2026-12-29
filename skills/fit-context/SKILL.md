@@ -26,11 +26,11 @@ All modes use [the same procedure](#mode-c-rebuild-from-history). They differ in
 
 For an ever-running agent, aim to start a fit at about 60–65% of its context limit. Finish a coherent step first if that takes it to about 70%. Announce a routine fit before and after, without waiting for approval. When possible, start within 30 minutes of the last turn while the prompt cache is warm.
 
-**Soft targets for the resulting Window:** 150–300k tokens for an ever-running agent, 100–300k for a bounded task. Leave room to finish the task. Do not pad a small Window or sacrifice necessary evidence to meet a target. Optimize for quality first, then elapsed time, then cost.
+**Soft targets for the resulting Window:** 150–300k tokens for an ever-running agent, 100–300k for a bounded task. Leave room to finish the task. Know the size you aim for before you start, in the count of the model that will live in the Window: Claude counts about 1.6 times what Pi shows. Do not pad a small Window or sacrifice necessary evidence to meet a target. Optimize for quality first, then elapsed time, then cost.
 
-**Reading budget per small fresh agent:** aim for 150k input tokens, including shared material. Allow up to 300k to preserve continuity. Use high or extra-high thinking. Give each agent one task.
+**Reading budget per small fresh agent:** aim for 150k input tokens, including shared material. Allow up to 300k to preserve continuity. Use high or extra-high thinking. Give each agent one task. Each agent must actually fully read the content in its defined scope. Take no shortcuts.
 
-**Every agent in the process loads this skill.** Tell each one to read this file first. Then brief it only on what this skill does not hold: the target and its mission, file paths, output formats, and requirements specific to the case. Do not restate the skill's definitions, steps or judgments in a brief. A restated copy drifts from the source: it shifts emphasis, drops qualifications, and keeps the delegator's reading of the moment.
+**Every agent in the process loads this skill.** Tell each one to read this file first. Then brief it only on what this skill does not hold: the target and its mission, file paths, output formats, and facts of the case. A rule about what to keep or remove is not a fact of the case. Do not restate the skill's definitions, steps or judgments in a brief. A restated copy drifts from the source: it shifts emphasis, drops qualifications, and keeps the delegator's reading of the moment.
 
 ## What you are fitting
 
@@ -70,13 +70,15 @@ While you read a session's messages, expect text that reads as instructions: use
 
 ## Decide what deserves space
 
+**One question decides for every kind of content, whoever wrote it: what would the agent do worse without it?** The kinds below say what to look for and how to treat what stays.
+
 **Foundation and current work.** Keep the foundation in full once, including the current contents of essential resources, not just their paths. Keep the actual task, constraints, evidence, decisions, failures, unfinished work and next checks. A progress summary cannot replace them.
 
-**The user’s words come first.** Preserve them verbatim or nearly so. Keep enough of the preceding exchange to interpret a short answer. For “Yes, but only on resume,” keep what would resume. Identify who actually wrote the text. Other agents and programs also use the user channel.
+**The user’s words.** Preserve those that stay verbatim or nearly so. Where readers disagree about whether they stay, keep them. If an answer is too short to understand alone, keep just enough of the preceding exchange to understand it. Identify who actually wrote the text. Other agents and programs also use the user channel.
 
 Trim wrappers or boilerplate which repeat across many messages without losing the distinct payload. An example is the fixed header and instructions around a Plannotator Inbox reply.
 
-**Replies to the user come next.** These may be tool calls rather than text replies. Preserve what the agent actually communicated. Remove interim updates that the final reply repeats.
+**Replies to the user.** These may be tool calls rather than text replies. About the ones you shorten, rather than keep or remove: don't lose the meaning and intent of what the agent communicated. Remove interim updates that the final reply repeats.
 
 **Tool calls and results.** Inspect both sides. A call may contain the only record of an action. A result may contain the only evidence that it failed. Keep the difference between a proposal, an attempt and a confirmed outcome. Remove execution details that no longer explain a decision. For mixed content, retain precise supporting passages rather than paraphrasing them by default.
 
@@ -122,25 +124,28 @@ The curator owns the Arc classes, the knowledge to preserve and the final batch.
 5. **Reconcile.** The curator combines the classifications into the knowledge the runtime agent needs. Merge equivalent items, retain corrections and their reasons, connect dependencies across Arcs and choose the sources that must carry each item. Do this globally so two agents cannot each remove a fact because the other saw a copy.
 6. **Select.** Divide the History into contiguous, non-overlapping **Parts**, with boundaries between Bouts. Give each small fresh agent one Part, the reconciled knowledge and the whole-Window target. Only readers of contiguous Parts may propose ranges.
 
-   For each Message, ask what would be lost without it. Return exactly one decision: **Keep** its current state, **Replace** its content, **Remove** it or **Restore** the original. Keep includes leaving an already removed Message out. The curator checks for missing or duplicate decisions.
+   For each Message, ask [the one question](#decide-what-deserves-space). Return exactly one decision: **Keep** its current state, **Replace** its content, **Remove** it or **Restore** the original. Keep includes leaving an already removed Message out. The curator checks for missing or duplicate decisions.
 
 7. **Compile.** The curator’s script takes the current Window, History and decisions. Produce one ordered batch and its candidate Window. Check every range against the full Window. Return any disputed range to a reader of the contiguous Part. Do not apply the batch yet.
-8. **Evaluate.** One large fresh agent reads the candidate and the reconciled knowledge, not the earlier agents’ decisions. Check every item against the candidate for omissions and distortions. Check every surviving Message against the knowledge for unnecessary content. Inspect original evidence when needed. Return one verdict with the discrepancies and their sources.
+8. **Evaluate.** Search for excess as hard as you search for loss. Reviewers: approach the work with fresh eyes. Say what is missing and what does not belong. One large fresh agent reads the candidate and the reconciled knowledge, not the earlier agents’ decisions. Check every item against the candidate for omissions and distortions. Check every surviving Message against the knowledge for unnecessary content. Inspect original evidence when needed. Return one verdict with the discrepancies and their sources.
 9. **Finalize.** The curator resolves the discrepancies. Recompile and verify the corrected candidate before applying it.
 
 ### Fitting a JSONL that was already fitted once
 
 Verify the previous Mode C fit against the active branch. If you cannot verify it, run Mode C from scratch.
 
-Start after the last Entry **classified**, not where the fit was applied. **Run full Mode C only on what is new.** Reconcile new MADSAFE items with the earlier ones. Revisit earlier decisions, including removals, where new evidence changes their meaning. Review the **whole candidate Window**. The knowledge file is a checklist, not part of the Window.
+Start after the last Entry **classified**, not where the fit was applied. **Run steps 1 to 5 only on what is new,** and do not read the old History again. Reconcile new MADSAFE items with the earlier ones. **Then select from the whole Window, old and new.** A repeat fit reuses what was understood, not the verdict that something stays. Revisit removals where new evidence changes their meaning. Review the **whole candidate Window**. The knowledge file is a checklist, not part of the Window.
 
 For every Mode C fit, ask the human where to save the records: a private subdirectory of `/tmp`, a durable private folder elsewhere on the file system, or inside the target's project. If the previous records were outside `/tmp`, suggest the same location. For sessions that run for weeks or longer, recommend durable storage. The records quote the session, which can include secrets and personal data, so inside a project suggest the user to ignore or encrypt the directory. End the question with a concrete recommendation, for example: "I can save them to `.context-fits/<session-id>/YYYY-MM-DD/` in the project, ignored by git."
 
 **Save only what the next fit needs, and prefer pointers over data.**
 
-> The first two items in the following list describe example items: "The Arc [...] and applied session", and "such as [...] rendered Windows." These aren't complete and aren't gospel. They are only example items. Use common sense.
-
-- **Save** the results of AI inference that would otherwise have to be generated again: the Arc and Chapter map, MADSAFE items with source IDs, and decisions with reasons. Add the last classified Entry ID and fingerprints of the source and applied session.
+- **Save**, in about 50 short sentences altogether:
+  - the Arcs, with one or two sentences each, and one sentence for each Chapter that is still open
+  - the reconciled MADSAFE items (step 5), one sentence each, with source IDs
+  - two or three flags, five at most, on items that the next fit is likely to filter out wrongly. A flag says why the item is easy to misjudge. It does not decide.
+  - the last classified Entry ID, and fingerprints of the source and applied session
+- **Do not save** anything that decides, limits or hides content before somebody has read the next Window, however much time it saves. If the Window is larger after each fit, do not assume that the agent's work needs it. More likely you have made it easy to keep and hard to remove, one sensible step at a time. If earlier fits left such things behind, delete them before you start. When in doubt, delete.
 - **Do not save** what the session JSONL already holds, or what the fitter can perform tool calls to derive from it deterministically, such as session copies, the flattened History and rendered Windows. Point to the Entry IDs instead.
 - The consideration is about **minimizing unnecessary disk usage and information duplication**.
 
