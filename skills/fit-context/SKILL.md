@@ -82,7 +82,7 @@ Trim wrappers or boilerplate which repeat across many messages without losing th
 
 **Tool calls and results.** Inspect both sides. A call may contain the only record of an action. A result may contain the only evidence that it failed. Keep the difference between a proposal, an attempt and a confirmed outcome. Remove execution details that no longer explain a decision. For mixed content, retain precise supporting passages rather than paraphrasing them by default.
 
-**Repetition.** Prefer the last complete occurrence. Search for distinctive terms, variants and synonyms across the search space. Inspect up to 500 characters on each side of a match, then read strong candidates in full. A changed number, qualification or reversal is not a duplicate. When a detour merged back, check what the original Arc already carries before keeping the same information twice.
+**Repetition.** Prefer the last complete occurrence. Search for distinctive terms, variants and synonyms across the search space. Inspect up to 500 characters on each side of a match, then read strong candidates in full. A changed number, qualification or reversal is not a duplicate. Of a reversal, if knowing the earlier item doesn't help understand the correct item (doesn't deepen understanding the "why" behind it), drop the wrong context and keep the right context. When a detour merged back, check what the original Arc already carries before keeping the same information twice.
 
 **Thinking.** Exclude thinking from the evidence. Remove it by default. Account for the blocks by ID without passing their contents to classifiers.
 
@@ -121,7 +121,7 @@ The curator owns the Arc classes, the knowledge to preserve and the final batch.
 
    Return each Message’s MADSAFE items with source IDs, or an explicit empty result when it contributes nothing. The curator checks coverage against the History.
 
-5. **Reconcile.** The curator combines the classifications into the knowledge the runtime agent needs. Merge equivalent items, retain corrections and their reasons, connect dependencies across Arcs and choose the sources that must carry each item. Do this globally so two agents cannot each remove a fact because the other saw a copy.
+5. **Reconcile.** The curator combines the classifications into the knowledge the runtime agent needs. Merge equivalent items, retain corrections and their reasons (drop overturned items unless they earn their place under the reversal rule in **Repetition**), connect dependencies across Arcs and choose the sources that must carry each item. Do this globally so two agents cannot each remove a fact because the other saw a copy.
 6. **Select.** Divide the History into contiguous, non-overlapping **Parts**, with boundaries between Bouts. Give each small fresh agent one Part, the reconciled knowledge and the whole-Window target. Only readers of contiguous Parts may propose ranges.
 
    For each Message, ask [the one question](#decide-what-deserves-space). Return exactly one decision: **Keep** its current state, **Replace** its content, **Remove** it or **Restore** the original. Keep includes leaving an already removed Message out. The curator checks for missing or duplicate decisions.
